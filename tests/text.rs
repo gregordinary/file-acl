@@ -248,7 +248,9 @@ fn judged_parsed(parsed: &Parsed) -> Option<Judged> {
 /// A qualifier libacl reads as a number in another form than a decimal id,
 /// as C's `strtol` or `strtoul` reads one, or past the range of an id; or a
 /// binary number, which libacl built against glibc 2.38 or later reads as a
-/// number, and built against an earlier one looks up as a name.
+/// number, and built against an earlier one looks up as a name; or a number
+/// after a minus sign and whitespace or a second sign, which libacl 2.4 reads
+/// as a number, and 2.3 looks up as a name.
 const LOOSE_NUMBER: &str = "a number in another form than a decimal id";
 /// An escape giving a NUL, or a value past a byte.
 const ESCAPE: &str = "an escape giving a NUL or more than a byte";
@@ -1741,6 +1743,144 @@ const MEASURED: &[(&[u8], &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+0:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- 0:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:--0:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\t5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\x0b5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- +5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: -+5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\\053\\060:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\\0405:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+0x10:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:--5:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+70000:r--",
+        "refused",
+        "Number { at: 30 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- :r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:--:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+x:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- 5x:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:+ 5:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:+-0:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:++0:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:---0:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+ 5:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
         b"u::rw-,g::r--,m::rwx,o::---,g:\x0b5:r--",
         "valid u::rw-,g::r--,g:5:r--,m::rwx,o::---",
         "Number { at: 30 }",
@@ -2003,7 +2143,8 @@ const MEASURED: &[(&[u8], &str, &str, Option<&str>)] = &[
 /// than 2.3, measured with libacl 2.4.0 (Fedora 45) and the same account
 /// database, with the difference each states. 2.4 looks a qualifier of
 /// digits past the last id up as a name, and refuses one no account has; it
-/// refuses an escape giving a NUL.
+/// refuses an escape giving a NUL; and it reads a number after a minus sign
+/// and whitespace or a second sign, where 2.3 looks a name up.
 const MEASURED_2_4: &[(&[u8], &str, Option<&str>)] = &[
     (
         b"u::rw-\ng::r--\ng:\\400:r--\nm::r--\no::---",
@@ -2041,6 +2182,61 @@ const MEASURED_2_4: &[(&[u8], &str, Option<&str>)] = &[
         None,
     ),
     (b"u::rw-,g:\\000:r--,g::r--,m::rwx,o::---", "refused", None),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+0:r--",
+        "valid u::rw-,g::r--,g:0:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- 0:r--",
+        "valid u::rw-,g::r--,g:0:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:--0:r--",
+        "valid u::rw-,g::r--,g:0:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\t5:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\x0b5:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+5:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:- +5:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: -+5:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\\053\\060:r--",
+        "valid u::rw-,g::r--,g:0:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-\\0405:r--",
+        "valid u::rw-,g::r--,g:65531:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:-+0x10:r--",
+        "valid u::rw-,g::r--,g:65520:r--,m::rwx,o::---",
+        Some(LOOSE_NUMBER),
+    ),
 ];
 
 /// Whether the libacl present reads a qualifier of digits past the last id
@@ -2193,7 +2389,10 @@ fn every_text_libacl_was_asked_about_parses_as_measured() {
             stated.is_none(),
             "{shown:?}: libacl 2.4 {libacl}, the crate {crate_says}, stated {stated:?}"
         );
-        assert!(stated.is_none_or(|s| s == DIGITS_AS_NAME), "{shown:?}");
+        assert!(
+            stated.is_none_or(|s| s == DIGITS_AS_NAME || s == LOOSE_NUMBER),
+            "{shown:?}"
+        );
     }
     for &(text, libacl, stated) in MEASURED_BEFORE_GLIBC_2_38 {
         let shown = String::from_utf8_lossy(text);
@@ -2507,6 +2706,13 @@ fn mutate(rng: &mut Rng, generated: &mut Generated) {
                     b" 0b1",
                     b"0b",
                     b"0b12",
+                    b"-+5",
+                    b"- 0",
+                    b"--0",
+                    b"-\t0x10",
+                    b"-+",
+                    b"- x",
+                    b"+ 5",
                     b"1e3",
                     b"3dg",
                     b"0x1g",
@@ -3489,12 +3695,16 @@ const ODD_GROUPS: &[(&[u8], u32)] = &[
     (b"\x0b#x", 6018),
     (b"\x0c#x", 6019),
     (b" x#", 6022),
+    (b"-+0", 6027),
+    (b"- 5", 6028),
+    (b"--0", 6029),
+    (b"-+x", 6030),
 ];
 
 /// How libacl 2.3.2 read an entry beside `u::rw-`, `g::r--`, `m::rwx` and
-/// `o::---`, the names above answered, and 2.4.0 alike: the id it gave the
-/// entry, or `None` where it refused the text; and what the crate says where
-/// it differs, the stated class.
+/// `o::---`, the names above answered, and 2.4.0 but where a row says: the id
+/// it gave the entry, or `None` where it refused the text; and what the crate
+/// says where it differs, the stated class.
 const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"user:#hashfirst:r--", None, None),
     (b"user:\\043hashfirst:r--", Some(6001), None),
@@ -3531,6 +3741,11 @@ const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"group:\x0b#x:r--", Some(6018), None),
     (b"group:\x0c#x:r--", Some(6019), None),
     (b"group: x#:r--", Some(6022), None),
+    // Numbers to libacl 2.4.0: 0, 65531 and 0.
+    (b"group:-+0:r--", Some(6027), Some(LOOSE_NUMBER)),
+    (b"group:- 5:r--", Some(6028), Some(LOOSE_NUMBER)),
+    (b"group:--0:r--", Some(6029), Some(LOOSE_NUMBER)),
+    (b"group:-+x:r--", Some(6030), None),
 ];
 
 #[test]
@@ -3583,6 +3798,10 @@ fn names_the_files_database_cannot_hold_read_as_libacl_reads_them() {
     for spelling in SPELLINGS {
         let written = text::write_named(&acl, spelling, user_name, group_name);
         assert!(!written.contains(&b'#') && !written.contains(&b'\r'));
+        // A name libacl 2.4 reads as a number is written as its id.
+        for number in [&b"-+0"[..], b"-\\0405", b"--0"] {
+            assert!(!written.windows(number.len()).any(|at| at == number));
+        }
         let parsed = text::parse(&written)
             .expect("the text parses")
             .expect("a list");

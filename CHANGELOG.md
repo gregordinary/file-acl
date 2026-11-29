@@ -21,6 +21,13 @@ changes, even when no signature of the public API does.
   `\040#x` and ` \043x`, are read as that name, as before and as libacl reads
   them. `text::write_named` escapes both bytes, so no text it writes is
   refused.
+- `text::parse` refuses a qualifier of a number after a minus sign and
+  whitespace or a second sign (`-+0`, `- 5`), with `ParseError::Number`. libacl
+  2.4.0 reads such a qualifier as a number, where 2.3.2 looks it up as a name.
+  Version 0.1.0 read it as the name.
+- `text::write_named` writes the id in place of such a name. Version 0.1.0
+  wrote the name, so GNU tar with libacl 2.4.0 extracted an entry for a group
+  named `-+0` as an entry for root's group.
 - `ParseError::Qualifier` gives the offset of the `#`, which is the
   qualifier's where no blank comes before it.
 

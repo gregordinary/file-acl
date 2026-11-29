@@ -83,9 +83,11 @@
 //!   digits. libacl reads it as C's `strtol` (libacl 2.3) or `strtoul`
 //!   (libacl 2.4) does: signed (`-1`, `+5`), hexadecimal (`0x10`), or octal
 //!   after a leading zero (`010` is 8). It also reads a number after leading
-//!   whitespace. Built against glibc 2.38 or later, libacl reads binary too
-//!   (`0b101` is 5). Built against an earlier glibc, it looks a binary
-//!   number up as a name. [`parse`] refuses it either way.
+//!   whitespace.
+//! - A qualifier only some builds of libacl read as a number, and the others
+//!   look up as a name. Built against glibc 2.38 or later, libacl reads binary
+//!   (`0b101` is 5). libacl 2.4 reads whitespace or a second sign after a
+//!   minus sign (`-+0` and `- 0` are 0).
 //! - A number past the range of an id, which libacl 2.3 wraps (`4294967296`
 //!   is 0) and libacl 2.4 looks up as a name.
 //! - An escape that gives a NUL, or a value past a byte (`\400`). libacl 2.3
@@ -597,7 +599,9 @@ pub enum ParseError {
     /// A qualifier libacl reads as a number, written otherwise than as
     /// decimal digits with no leading zero, or past the range of an id. A
     /// binary number (`0b1`) is one too, though only libacl built against
-    /// glibc 2.38 or later reads it as a number.
+    /// glibc 2.38 or later reads it as a number. So is a number after a minus
+    /// sign and whitespace or a second sign (`-+1`), though only libacl 2.4
+    /// reads it as a number.
     Number {
         /// The offset of the qualifier.
         at: usize,
@@ -879,10 +883,10 @@ pub fn write(acl: &Acl, spelling: Spelling) -> Vec<u8> {
 ///
 /// The id is written in place of a name the text could not say, or that a
 /// reader could take for another id. Such a name is empty, holds a NUL, or is
-/// one libacl would read as a number (`4242`, `0x10`, `0b1`). It is also a
-/// name of digits alone (`08`), which libarchive reads as a decimal id where
-/// its system lacks the name. The lookups are asked about the named entries
-/// in canonical order.
+/// one libacl would read as a number (`4242`, `0x10`, `0b1`, `-+1`). It is
+/// also a name of digits alone (`08`), which libarchive reads as a decimal id
+/// where its system lacks the name. The lookups are asked about the named
+/// entries in canonical order.
 ///
 /// [`parse`] and [`Parsed::resolve`], with lookups that give each name its
 /// id, read the text back as `acl`. libacl reads it back as `acl` too, given
@@ -1035,31 +1039,41 @@ enum Reading {
 /// `strtoul` (libacl 2.4), in base 0, reads all of it. Either reads optional
 /// whitespace and a sign, then `0x` and hexadecimal digits, `0` and octal
 /// digits, or decimal digits. Built against glibc 2.38 or later, libacl
-/// calls the C23 forms, which also read `0b` and binary digits.
+/// calls the C23 forms, which also read `0b` and binary digits. libacl 2.4
+/// reads a minus sign itself, and what `strtoul` reads after it, whitespace
+/// and a sign included.
 ///
 /// Measured: `08`, `0x` and `0b` are names, `010` is 8, `0x10` is 16, `+5` is
 /// 5 and ` 5` is 5. `0b101` is 5, or a name where libacl is built against an
-/// earlier glibc. Only decimal digits with no whitespace, sign or leading
-/// zero, in the range of an id, are read as an id here. A binary number is
-/// [`Reading::Loose`] whichever glibc libacl was built against.
-fn reading(qualifier: &[u8]) -> Reading {
+/// earlier glibc. `-+0`, `- 0` and `--0` are 0 to libacl 2.4, and names to
+/// libacl 2.3. Only decimal digits with no whitespace, sign or leading zero,
+/// in the range of an id, are read as an id here. A binary number, or a
+/// number after a minus sign and more, is [`Reading::Loose`] whichever libacl
+/// reads it as one.
+fn reading<'a>(qualifier: &'a [u8]) -> Reading {
     // The common case first: an id, which the rules below read as one too.
     if let Some(id) = decimal(qualifier) {
         return Reading::Id(id);
     }
     // C's `isspace`, which `strtol` and `strtoul` pass over first.
     let space = |byte: &u8| matches!(byte, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r');
-    let start = qualifier
-        .iter()
-        .position(|byte| !space(byte))
-        .unwrap_or(qualifier.len());
-    let body = qualifier
-        .split_at_checked(start)
-        .map_or(qualifier, |(_, body)| body);
-    let body = body
-        .strip_prefix(b"+")
-        .or_else(|| body.strip_prefix(b"-"))
-        .unwrap_or(body);
+    let after_space = |bytes: &'a [u8]| {
+        let start = bytes.iter().position(|byte| !space(byte));
+        start
+            .and_then(|start| bytes.get(start..))
+            .unwrap_or_default()
+    };
+    let after_sign = |bytes: &'a [u8]| {
+        bytes
+            .strip_prefix(b"+")
+            .or_else(|| bytes.strip_prefix(b"-"))
+            .unwrap_or(bytes)
+    };
+    let body = after_space(qualifier);
+    let body = match body.strip_prefix(b"-") {
+        Some(rest) => after_sign(after_space(rest)),
+        None => after_sign(body),
+    };
     // Whether `body` is all digits after a radix prefix, where the prefix
     // is followed by at least one digit; `None` where it is not.
     let prefixed = |lower: &[u8], upper: &[u8], digit: fn(&u8) -> bool| {
