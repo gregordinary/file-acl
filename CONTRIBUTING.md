@@ -141,6 +141,7 @@ cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 cargo test --workspace --all-features
 cargo doc --workspace --all-features --no-deps    # RUSTDOCFLAGS='-D warnings'
 cargo build --lib --target thumbv7em-none-eabihf
+cargo package --locked
 cargo +1.88 check --workspace --all-targets --all-features    # RUSTFLAGS='-D warnings'
 cargo deny check licenses advisories sources
 cargo deny --manifest-path fuzz/Cargo.toml check licenses advisories sources
@@ -148,7 +149,11 @@ cargo deny --manifest-path fuzz/Cargo.toml check licenses advisories sources
 
 The third and fourth format and lint the fuzzing harness, a workspace of its
 own. The seventh builds the library for a target with no standard library.
-The eighth checks the minimum supported Rust version, which sits below the
+The eighth builds the crate from the files it publishes, and needs them
+committed. It warns that the integration tests are not among them, since the
+package is the library and its documentation alone.
+
+The ninth checks the minimum supported Rust version, which sits below the
 pinned toolchain, and needs that toolchain installed. The last two check the
 licenses, advisories and sources of two dependency graphs: the library's,
 and the fuzzing harness's, which holds the only third-party crates. They
@@ -169,6 +174,16 @@ rustup target add s390x-unknown-linux-gnu
 CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_LINKER=s390x-linux-gnu-gcc \
     CARGO_TARGET_S390X_UNKNOWN_LINUX_GNU_RUNNER='qemu-s390x -L /usr/s390x-linux-gnu' \
     cargo test --target s390x-unknown-linux-gnu
+```
+
+CI also runs the tests on i686, a 32-bit target, natively. There, a text of a
+few hundred megabytes states more entries than one `Vec` can hold, which no
+64-bit run reaches:
+
+```sh
+rustup target add i686-unknown-linux-musl
+CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+    cargo test --target i686-unknown-linux-musl
 ```
 
 The public API is recorded in `public-api.txt`, and CI fails on any change to

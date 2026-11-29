@@ -19,9 +19,11 @@
 - [ ] The same two for the fuzzing harness, with
       `--manifest-path fuzz/Cargo.toml`
 - [ ] `cargo test --workspace --all-features`, with the `FILE_ACL_REQUIRE_*`
-      variables set where the references are available
+      variables set where the references are available, and the same with
+      `--target i686-unknown-linux-musl`
 - [ ] `cargo doc --workspace --all-features --no-deps` with `RUSTDOCFLAGS='-D warnings'`
 - [ ] `cargo build --lib --target thumbv7em-none-eabihf`
+- [ ] `cargo package --locked`
 - [ ] `cargo +1.88 check --workspace --all-targets --all-features` with `RUSTFLAGS='-D warnings'`
 - [ ] `cargo deny check licenses advisories sources`, and the same with
       `--manifest-path fuzz/Cargo.toml`, if a dependency changed

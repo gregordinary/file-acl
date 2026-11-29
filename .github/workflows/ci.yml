@@ -18,8 +18,13 @@ permissions:
 jobs:
   checks:
     name: Format, lint, test, docs
-    runs-on: ubuntu-latest
-    # Two builds and test runs, one under qemu-user, and three apt installs.
+    # The image holds the references the tests compare with (the kernel,
+    # libacl, GNU tar, and bsdtar from its archive), so it is named rather than
+    # `ubuntu-latest`. A move to the next image is a commit, whose run shows
+    # what its references do differently, and not a failure in whichever
+    # change comes next. The other jobs name it to move with this one.
+    runs-on: ubuntu-26.04
+    # Three builds and test runs, one under qemu-user, and three apt installs.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,6 +109,24 @@ jobs:
           FILE_ACL_REQUIRE_GNU_TAR: '1'
           FILE_ACL_REQUIRE_ID_MAP: '1'
           FILE_ACL_REQUIRE_BSDTAR: '1'
+      - name: Test on a 32-bit target, every reference required
+        # Where a pointer is 4 bytes, a text of a few hundred megabytes holds
+        # more entries than a list can, which no 64-bit run reaches. The
+        # runner's kernel runs the 32-bit tests itself, and the references they
+        # ask are its own, as above. The target is linked statically by the
+        # toolchain's own linker, so it needs no 32-bit compiler or library.
+        run: |
+          rustup target add i686-unknown-linux-musl
+          cargo test --workspace --all-features --target i686-unknown-linux-musl
+        env:
+          CARGO_TARGET_I686_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+          FILE_ACL_REQUIRE_KERNEL: '1'
+          FILE_ACL_REQUIRE_LIBACL: '1'
+          FILE_ACL_REQUIRE_USERNS: '1'
+          FILE_ACL_REQUIRE_TMPFS: '1'
+          FILE_ACL_REQUIRE_GNU_TAR: '1'
+          FILE_ACL_REQUIRE_ID_MAP: '1'
+          FILE_ACL_REQUIRE_BSDTAR: '1'
       - name: Documentation (warning-clean)
         run: cargo doc --workspace --all-features --no-deps
         env:
@@ -113,10 +136,16 @@ jobs:
         # is what shows it: a stray use of `std` fails to build here, where on
         # a hosted target it would compile.
         run: cargo build --lib --target thumbv7em-none-eabihf
+      - name: Package
+        # Builds the crate from the files it publishes, so one that needs a
+        # file the manifest's `include` leaves out fails here rather than at a
+        # release. Cargo warns that the integration tests are not among them,
+        # as `include` intends.
+        run: cargo package --locked
 
   msrv:
     name: MSRV
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -138,7 +167,7 @@ jobs:
 
   deny:
     name: License and advisory policy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -160,7 +189,7 @@ jobs:
 
   fuzz:
     name: Fuzz targets
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       # cargo-fuzz needs a nightly compiler for its sanitizer flags. Pinned, so
@@ -193,7 +222,7 @@ jobs:
 
   api:
     name: Public API surface
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       # cargo-public-api reads rustdoc's JSON output, whose rendering of paths
@@ -229,7 +258,7 @@ jobs:
 
   semver:
     name: Compatibility with the last release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
