@@ -256,8 +256,9 @@ const LOOSE_NUMBER: &str = "a number in another form than a decimal id";
 const ESCAPE: &str = "an escape giving a NUL or more than a byte";
 /// Two entries with no comma or line end between them.
 const NO_SEPARATOR: &str = "no comma or line end between entries";
-/// A tag not followed directly by its colon: blanks or line ends after it,
-/// or, after a mask's or other's, comments, and their colons left out.
+/// A tag not followed directly by its colon: blanks or line ends after it;
+/// a user's or group's colon left out; or, after a mask's or other's,
+/// comments, and their colons left out.
 const SPACE_AFTER_TAG: &str = "a tag not followed directly by its colon";
 /// A comma that does not follow an entry on the entry's line.
 const STRAY_COMMA: &str = "a comma off its entry's line";
@@ -265,11 +266,11 @@ const STRAY_COMMA: &str = "a comma off its entry's line";
 const EMPTY: &str = "an empty text";
 /// A fourth field, which libacl refuses.
 const FOURTH_FIELD: &str = "a fourth field";
-/// A name beginning with a line end or a carriage return, which libacl
-/// keeps as part of the name. Only a name service other than glibc's files
-/// database holds such a name, so the measured texts are in
-/// [`ODD_READINGS`].
-const LEADING_LINE_END: &str = "a name beginning with a line end";
+/// A line end or a carriage return among the blanks and line ends a name
+/// begins with, which libacl keeps as part of the name. Only a name service
+/// other than glibc's files database holds such a name, so the measured texts
+/// are in [`ODD_READINGS`].
+const LEADING_LINE_END: &str = "a line end among a name's leading blanks";
 
 /// A qualifier of digits past the last id (`4294967295` and more), which
 /// libacl 2.4 looks up as a name, where libacl 2.3 reads it as a number.
@@ -1737,6 +1738,18 @@ const MEASURED: &[(&[u8], &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        b"u::rw-,g::r--,m::rwx,o::---,g: \n5:r--",
+        "valid u::rw-,g::r--,g:5:r--,m::rwx,o::---",
+        "Number { at: 30 }",
+        Some(LOOSE_NUMBER),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: \na:r--",
+        "refused",
+        "LineEnd { at: 31 }",
+        None,
+    ),
+    (
         b"u::rw-,g::r--,m::rwx,o::---,g:5#:r--",
         "refused",
         "unresolved",
@@ -2134,6 +2147,156 @@ const MEASURED: &[(&[u8], &str, &str, Option<&str>)] = &[
     (
         b"o#::rw-, user:lisa :\n-w-,g::w-r #c",
         "invalid 0x3000",
+        "Tag { at: 0 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user5:r--",
+        "valid u::rw-,u:5:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u5:r--",
+        "valid u::rw-,u:5:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,group5:r--",
+        "valid u::rw-,g::r--,g:5:r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g5:r--",
+        "valid u::rw-,g::r--,g:5:r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u 5:r--",
+        "valid u::rw-,u:5:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g\t5:r--",
+        "valid u::rw-,g::r--,g:5:r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,userlisa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,ulisa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user lisa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u lisa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user\nlisa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u\\154isa:r--",
+        "valid u::rw-,u:502:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,groupwheel:r--",
+        "valid u::rw-,g::r--,g:10:r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,gwheel:r--",
+        "valid u::rw-,g::r--,g:10:r--,m::rwx,o::---",
+        "Tag { at: 28 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,ux:r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,userr:r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u5 :r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user5::r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user5r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u5:r--:5",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,use5:r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,u#5:r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,user#5:r--",
+        "refused",
+        "Tag { at: 28 }",
+        None,
+    ),
+    (
+        b"user5:r--,u::rw-,g::r--,m::rwx,o::---",
+        "valid u::rw-,u:5:r--,g::r--,m::rwx,o::---",
+        "Tag { at: 0 }",
+        Some(SPACE_AFTER_TAG),
+    ),
+    (
+        b"ulisa:rw-\nu::rw-\ng::r--\nm::rwx\no::---",
+        "valid u::rw-,u:502:rw-,g::r--,m::rwx,o::---",
         "Tag { at: 0 }",
         Some(SPACE_AFTER_TAG),
     ),
@@ -3694,7 +3857,13 @@ const ODD_GROUPS: &[(&[u8], u32)] = &[
     (b"\t#x", 6017),
     (b"\x0b#x", 6018),
     (b"\x0c#x", 6019),
+    (b" \nlead", 6020),
+    (b"\n", 6021),
     (b" x#", 6022),
+    (b" \rlead", 6023),
+    (b"\n lead", 6024),
+    (b"\x0b\nlead", 6025),
+    (b"end \n", 6026),
     (b"-+0", 6027),
     (b"- 5", 6028),
     (b"--0", 6029),
@@ -3732,6 +3901,7 @@ const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"group:nl\r\n:r--", None, None),
     (b"group:\n6010:r--", Some(6010), Some(LOOSE_NUMBER)),
     (b"group:\r6010:r--", Some(6010), Some(LOOSE_NUMBER)),
+    (b"group: \n6010:r--", Some(6010), Some(LOOSE_NUMBER)),
     (b"group: #x:r--", None, None),
     (b"group:\\040#x:r--", Some(6016), None),
     (b"group: \\043x:r--", Some(6016), None),
@@ -3741,6 +3911,20 @@ const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"group:\x0b#x:r--", Some(6018), None),
     (b"group:\x0c#x:r--", Some(6019), None),
     (b"group: x#:r--", Some(6022), None),
+    (b"group: \nlead:r--", Some(6020), Some(LEADING_LINE_END)),
+    (b"group: \\012lead:r--", Some(6020), None),
+    (b"group:\\040\\012lead:r--", Some(6020), None),
+    (b"group: \rlead:r--", Some(6023), Some(LEADING_LINE_END)),
+    (b"group:\n lead:r--", Some(6024), Some(LEADING_LINE_END)),
+    (b"group:\n:r--", Some(6021), Some(LEADING_LINE_END)),
+    (b"group:\\012:r--", Some(6021), None),
+    (b"group:\x0b\nlead:r--", None, None),
+    (b"group:\\013\\012lead:r--", Some(6025), None),
+    (b"group:end \n:r--", None, None),
+    (b"group:end\\040\\012:r--", Some(6026), None),
+    (b"groupnl:r--", Some(6010), Some(SPACE_AFTER_TAG)),
+    (b"user-minus:r--", Some(6003), Some(SPACE_AFTER_TAG)),
+    (b"user+plus:r--", Some(6002), Some(SPACE_AFTER_TAG)),
     // Numbers to libacl 2.4.0: 0, 65531 and 0.
     (b"group:-+0:r--", Some(6027), Some(LOOSE_NUMBER)),
     (b"group:- 5:r--", Some(6028), Some(LOOSE_NUMBER)),

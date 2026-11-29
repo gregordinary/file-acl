@@ -99,12 +99,14 @@
 //!   (`u::rw-\n,\ng::r--`).
 //! - A tag not followed directly by its colon. libacl passes over blanks and
 //!   line ends after a tag (`u ::rw-`), and over comments too after a mask's
-//!   or other's tag. It reads a mask's or other's permissions with two
-//!   colons, one or none, and blanks around them (`m: :rwx`, `o r--`, even
-//!   `orwx`).
-//! - A name beginning with a line end or a carriage return, which libacl
-//!   reads as part of the name (`group:\nstaff:r--` names the group
-//!   `\nstaff`). libacl refuses one later in a name, and so does [`parse`].
+//!   or other's tag. It reads a user or group entry's qualifier with no colon
+//!   before it (`user5:r--`, `ux:r--`). It reads a mask's or other's
+//!   permissions with two colons, one or none, and blanks around them
+//!   (`m: :rwx`, `o r--`, even `orwx`).
+//! - A line end or a carriage return among the blanks and line ends a name
+//!   begins with. libacl reads it as part of the name: `group:\nstaff:r--`
+//!   names the group `\nstaff`, and `group: \nstaff:r--` the group
+//!   ` \nstaff`. libacl refuses one later in a name, and so does [`parse`].
 //! - A NUL byte, which ends the text for libacl.
 //!
 //! And [`parse`] reads the fourth field, which libacl refuses.
@@ -1435,9 +1437,10 @@ fn qualifier<'d>(
             at: at.saturating_add(blanks),
         });
     }
-    // libacl refuses a line end or a carriage return in a name but before
-    // its first byte, where it keeps it; both are refused here. A number may
-    // follow either, as `strtol` and `strtoul` pass over them, and is loose.
+    // libacl keeps a line end or a carriage return in the run of them and of
+    // blanks a name begins with, and refuses one later; both are refused
+    // here. A number may follow the run, as `strtol` and `strtoul` pass over
+    // it, and is loose.
     let line_end = raw
         .iter()
         .position(|byte| matches!(byte, b'\n' | b'\r'))

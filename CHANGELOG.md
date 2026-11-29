@@ -47,6 +47,10 @@ changes, even when no signature of the public API does.
   a text whose entries or names the allocator has no room for, where version
   0.1.0 aborted the process. Its documentation says what a text's entries
   take.
+- The documentation of the differences from libacl. libacl reads a user's or
+  group's qualifier with no colon between it and the tag (`user5:r--`). It
+  keeps a line end anywhere in the run of blanks and line ends a name begins
+  with, not only as the first byte. `text::parse` refuses both, as it did.
 
 ## [0.1.0] - 2026-11-25
 
