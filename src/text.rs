@@ -51,9 +51,10 @@
 //!   name. [`parse`] reads `4294967295` as the undefined id, which
 //!   [`Parsed::resolve`] finds invalid, and refuses more, as below.
 //! - A name may hold any byte but a colon, a comma, a NUL, a line end and a
-//!   carriage return. It may not begin with `#`. In a name, `\` and three
-//!   octal digits stand for the byte they give, and `\\` for one backslash.
-//!   A backslash before anything else is itself.
+//!   carriage return. It may not begin with `#`, nor with spaces or tabs and
+//!   then `#`. In a name, `\` and three octal digits stand for the byte they
+//!   give, and `\\` for one backslash. A backslash before anything else is
+//!   itself.
 //! - An escape can give any byte but a NUL. The name a lookup is given can
 //!   therefore hold a colon, a comma, a line end or a carriage return, or
 //!   begin with `#`. libacl's lookups are given the same name:
@@ -577,9 +578,9 @@ pub enum ParseError {
         /// The offset the qualifier ends at.
         at: usize,
     },
-    /// A qualifier begins with `#`.
+    /// A qualifier begins with `#`, or with spaces or tabs and then `#`.
     Qualifier {
-        /// The offset of the qualifier.
+        /// The offset of the `#`.
         at: usize,
     },
     /// A name holds a line end or a carriage return, which a text spells
@@ -654,7 +655,7 @@ impl fmt::Display for ParseError {
                 write!(f, "the entry ends at byte {at}, before its permissions")
             }
             ParseError::Qualifier { at } => {
-                write!(f, "the qualifier at byte {at} begins with #")
+                write!(f, "the # at byte {at} begins a qualifier")
             }
             ParseError::LineEnd { at } => {
                 write!(
@@ -1289,8 +1290,16 @@ fn qualifier<'d>(
     if raw.is_empty() {
         return Ok(None);
     }
-    if raw.first() == Some(&b'#') {
-        return Err(ParseError::Qualifier { at });
+    // libacl refuses a `#` that nothing but spaces and tabs come before. One
+    // after a vertical tab, a form feed or an escaped blank is the name's.
+    let blanks = raw
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    if raw.get(blanks) == Some(&b'#') {
+        return Err(ParseError::Qualifier {
+            at: at.saturating_add(blanks),
+        });
     }
     // libacl refuses a line end or a carriage return in a name but before
     // its first byte, where it keeps it; both are refused here. A number may

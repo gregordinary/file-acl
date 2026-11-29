@@ -61,6 +61,7 @@ const GROUPS: &[(&[u8], u32)] = &[
     (b"a", 5036),
     (b"sp ace", 5037),
     (b"0b0", 5040),
+    (b"\x01#x", 5041),
 ];
 
 fn user_id(name: &[u8]) -> Option<u32> {
@@ -1676,6 +1677,60 @@ const MEASURED: &[(&[u8], &str, &str, Option<&str>)] = &[
     (
         b"u::rw-,g::r--,m::rwx,o::---,g: #5:r--",
         "refused",
+        "Qualifier { at: 31 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:\t#5:r--",
+        "refused",
+        "Qualifier { at: 31 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: \t #:r--",
+        "refused",
+        "Qualifier { at: 33 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: #:r--",
+        "refused",
+        "Qualifier { at: 31 }",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:\\040#5:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: \\0435:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:\x0b#5:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:\x0c#5:r--",
+        "refused",
+        "unresolved",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g:\x01#x:r--",
+        "valid u::rw-,g::r--,g:5041:r--,m::rwx,o::---",
+        "valid u::rw-,g::r--,g:5041:r--,m::rwx,o::---",
+        None,
+    ),
+    (
+        b"u::rw-,g::r--,m::rwx,o::---,g: 5#:r--",
+        "refused",
         "unresolved",
         None,
     ),
@@ -2248,6 +2303,20 @@ impl Generated {
         self.entries.iter().any(|entry| entry.fourth.is_some())
     }
 
+    /// Whether a user's or group's qualifier begins with `#`, or with spaces
+    /// or tabs and then `#`. The `#` is the only one in `text`, the text
+    /// generated, so no comment holds the entry.
+    fn a_qualifier_begins_with_hash(&self, text: &[u8]) -> bool {
+        let hashes = text.iter().filter(|&&byte| byte == b'#').count();
+        hashes == 1
+            && self.entries.iter().any(|entry| {
+                let named = [&b"user"[..], b"u", b"group", b"g"].contains(&entry.tag.as_slice());
+                let field = entry.qualifier.as_deref().unwrap_or_default();
+                let first = field.iter().find(|&&byte| !matches!(byte, b' ' | b'\t'));
+                named && first == Some(&b'#')
+            })
+    }
+
     fn names_digits_past_the_last_id(&self) -> bool {
         self.entries.iter().any(|entry| {
             entry
@@ -2453,6 +2522,12 @@ fn mutate(rng: &mut Rng, generated: &mut Generated) {
                     b"a\\4",
                     b"a\\40b",
                     b"#x",
+                    b" #x",
+                    b"\t#x",
+                    b" \t #",
+                    b"\\040#x",
+                    b" \\043x",
+                    b"\x01#x",
                     b" lisa",
                     b"lisa ",
                     b"trail\\040",
@@ -2703,6 +2778,8 @@ fn parse_agrees_with_libacl_over_generated_texts() {
     // Texts invalid to both whose lists are compared whole once the mask is
     // computed.
     let mut whole = 0;
+    // Texts with a qualifier beginning with `#`, after blanks or not.
+    let mut hashes = 0;
     for case in 0..8000 {
         let generated = generated_text(&mut rng);
         let text = generated.text(true);
@@ -2715,6 +2792,17 @@ fn parse_agrees_with_libacl_over_generated_texts() {
                 rng.seed()
             )
         };
+        // libacl refuses such a qualifier whatever names there are, as
+        // `ODD_READINGS` shows. Its database here holds no name of the kind,
+        // so a text the crate reads with a name unanswered would agree.
+        if generated.a_qualifier_begins_with_hash(&text) {
+            assert!(
+                matches!(ours, Crate::Refused(Some(_))) && theirs == Reading::Unread,
+                "{}",
+                context()
+            );
+            hashes += 1;
+        }
         if agrees(&ours, &theirs) {
             whole += usize::from(matches!(&ours, Crate::Invalid(judged) if judged.masked.is_ok()));
             let class = match ours {
@@ -2757,6 +2845,7 @@ fn parse_agrees_with_libacl_over_generated_texts() {
          stated differences {stated:?}"
     );
     assert!(whole >= 50, "too few compared whole: {whole}");
+    assert!(hashes >= 15, "too few qualifiers begin with #: {hashes}");
     for (class, least) in [
         ("refused by both", 1000),
         ("invalid to both", 200),
@@ -3373,9 +3462,9 @@ fn libacl_reads_written_text_as_the_list() {
 }
 
 /// Users and groups whose names glibc's files database cannot hold: they
-/// begin with `#`, `+`, `-`, a blank, a line end or a carriage return, or
-/// hold a line end, a carriage return or a colon. libacl was measured
-/// reading them through a name service of another source.
+/// begin with `#`, `+`, `-`, a blank, a vertical tab, a form feed, a line end
+/// or a carriage return, or hold a line end, a carriage return or a colon.
+/// libacl was measured reading them through a name service of another source.
 const ODD_USERS: &[(&[u8], u32)] = &[
     (b"#hashfirst", 6001),
     (b"+plus", 6002),
@@ -3395,12 +3484,17 @@ const ODD_GROUPS: &[(&[u8], u32)] = &[
     (b"\nlead", 6012),
     (b" ", 6013),
     (b"\rlead", 6015),
+    (b" #x", 6016),
+    (b"\t#x", 6017),
+    (b"\x0b#x", 6018),
+    (b"\x0c#x", 6019),
+    (b" x#", 6022),
 ];
 
 /// How libacl 2.3.2 read an entry beside `u::rw-`, `g::r--`, `m::rwx` and
-/// `o::---`, the names above answered: the id it gave the entry, or `None`
-/// where it refused the text; and what the crate says where it differs, the
-/// stated class.
+/// `o::---`, the names above answered, and 2.4.0 alike: the id it gave the
+/// entry, or `None` where it refused the text; and what the crate says where
+/// it differs, the stated class.
 const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"user:#hashfirst:r--", None, None),
     (b"user:\\043hashfirst:r--", Some(6001), None),
@@ -3428,6 +3522,15 @@ const ODD_READINGS: &[(&[u8], Option<u32>, Option<&str>)] = &[
     (b"group:nl\r\n:r--", None, None),
     (b"group:\n6010:r--", Some(6010), Some(LOOSE_NUMBER)),
     (b"group:\r6010:r--", Some(6010), Some(LOOSE_NUMBER)),
+    (b"group: #x:r--", None, None),
+    (b"group:\\040#x:r--", Some(6016), None),
+    (b"group: \\043x:r--", Some(6016), None),
+    (b"group:\t#x:r--", None, None),
+    (b"group:\\011#x:r--", Some(6017), None),
+    (b"group:\t\\043x:r--", Some(6017), None),
+    (b"group:\x0b#x:r--", Some(6018), None),
+    (b"group:\x0c#x:r--", Some(6019), None),
+    (b"group: x#:r--", Some(6022), None),
 ];
 
 #[test]
@@ -3500,6 +3603,13 @@ fn each_fault_is_named_where_it_is_found() {
         (b"u::rw-,g:4242,o::---", ParseError::Incomplete { at: 13 }),
         (b"u::rw-,g:4242", ParseError::Incomplete { at: 13 }),
         (b"u::rw-,g:#x:r--", ParseError::Qualifier { at: 9 }),
+        // The `#`, after the blanks before it.
+        (b"u::rw-,g: #x:r--", ParseError::Qualifier { at: 10 }),
+        (b"u::rw-,g: \t #:r--", ParseError::Qualifier { at: 12 }),
+        // The first fault: the `#`, before a line end or an escape.
+        (b"u::rw-,g: #\n\\400:r--", ParseError::Qualifier { at: 10 }),
+        // A line end before a `#` is the first fault.
+        (b"u::rw-,g: \n#x:r--", ParseError::LineEnd { at: 10 }),
         (b"u::rw-,g:a\nb:r--", ParseError::LineEnd { at: 10 }),
         (b"u::rw-,g:\rab:r--", ParseError::LineEnd { at: 9 }),
         // The first fault: the line end, before the escape.
@@ -3553,7 +3663,7 @@ fn each_error_says_what_failed() {
         ),
         (
             ParseError::Qualifier { at: 9 },
-            "the qualifier at byte 9 begins with #",
+            "the # at byte 9 begins a qualifier",
         ),
         (
             ParseError::LineEnd { at: 10 },

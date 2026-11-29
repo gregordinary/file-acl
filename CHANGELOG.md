@@ -10,6 +10,20 @@ The lists file-acl accepts and refuses, and the bytes and text it writes for
 them, are part of its contract. A change to either is recorded, with what it
 changes, even when no signature of the public API does.
 
+## [Unreleased]
+
+### Changed
+
+- `text::parse` refuses a name that begins with spaces or tabs and then `#`
+  (`group: #x:r--`), as libacl 2.3.2 and 2.4.0 do. The refusal is
+  `ParseError::Qualifier`. Version 0.1.0 read the name ` #x`, a difference
+  from libacl its documentation did not state. The escaped spellings,
+  `\040#x` and ` \043x`, are read as that name, as before and as libacl reads
+  them. `text::write_named` escapes both bytes, so no text it writes is
+  refused.
+- `ParseError::Qualifier` gives the offset of the `#`, which is the
+  qualifier's where no blank comes before it.
+
 ## [0.1.0] - 2026-11-25
 
 The first release, measured against Linux 7.2, libacl 2.3.2 and GNU tar 1.35
