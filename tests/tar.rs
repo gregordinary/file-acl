@@ -366,6 +366,92 @@ fn gnu_tar_extracts_written_text_as_the_list() {
     tidy(&mut oracle, &dir);
 }
 
+/// The name the writing system gives an id neither the tars' database nor
+/// [`NUMBER_LIKE`] names: one for every third, which no database here holds.
+fn ghost(id: u32) -> Option<Vec<u8>> {
+    (id >= 6000 && id.is_multiple_of(3) && !NUMBER_LIKE.iter().any(|named| named.1 == id))
+        .then(|| format!("ghost{id}").into_bytes())
+}
+
+#[test]
+fn gnu_tar_reads_text_as_the_crate_reads_it_without_recorded_ids() {
+    if support::gnu_tar().is_none() {
+        return;
+    }
+    let dir = scratch("tar-gnu-recorded");
+    let Some(mut oracle) = namespace(&dir, Reference::GnuTar) else {
+        return;
+    };
+    let mut rng = Rng::seeded(65);
+    let seed = rng.seed();
+    let mut texts: Vec<(Vec<u8>, Option<Acl>)> = Vec::new();
+    // A text recording another id than the database gives its name.
+    for text in [
+        &b"user::rw-,user:lisa:r--:9000,group::r--,mask::r--,other::---"[..],
+        b"user::rw-,group::r--,group:domain\\040users:rw-:9000,mask::rw-,other::---",
+        b"user::rw-,user:ghost:r--:502,group::r--,mask::r--,other::---",
+        b"user::rw-,user:lisa:r--:502,group::r--,group:ghost:r--:10,mask::r--,other::---",
+    ] {
+        texts.push((text.to_vec(), None));
+    }
+    for spelling in SPELLINGS.into_iter().filter(|s| s.names == Names::WithIds) {
+        for _ in 0..60 {
+            let list = generated_list(&mut rng, |_| true);
+            let user = |id| user_name(id).map(<[u8]>::to_vec).or_else(|| ghost(id));
+            let group = |id| group_name(id).map(<[u8]>::to_vec).or_else(|| ghost(id));
+            let written = text::write_named(&list, spelling, user, group);
+            texts.push((written, Some(list)));
+        }
+    }
+    let members: Vec<Member> = texts
+        .iter()
+        .enumerate()
+        .map(|(index, (text, _))| Member {
+            name: format!("f{index}").into_bytes(),
+            directory: false,
+            mode: 0o600,
+            records: vec![(ACCESS_RECORD.to_vec(), text.clone())],
+        })
+        .collect();
+    let archive = dir.join("archive.tar");
+    std::fs::write(&archive, pax::archive(&members)).expect("the archive is written");
+    let into = dir.join("x");
+    fresh(&mut oracle, &into);
+    let command = GNU_TAR.map(OsStr::new);
+    let args = [OsStr::new("-xpf"), archive.as_os_str()];
+    let (status, errors) = run(&mut oracle, &into, &command, &args);
+    assert_eq!(status, 0, "seed {seed}: {errors}");
+    let (mut set, mut dropped, mut rescued) = (0, 0, 0);
+    for (index, (text, list)) in texts.iter().enumerate() {
+        let shown = format!("seed {seed}: {:?}", String::from_utf8_lossy(text));
+        let parsed = text::parse(text).expect("parsed").expect("a list");
+        if let Some(list) = list {
+            let recorded = parsed.resolve(user_id, group_id, Prefer::Name);
+            assert_eq!(recorded.as_ref(), Ok(list), "{shown}");
+        }
+        let ours = parsed
+            .without_recorded_ids()
+            .resolve(user_id, group_id, Prefer::Name);
+        let theirs = held(&mut oracle, &into.join(format!("f{index}")), xattr::ACCESS);
+        match ours {
+            Ok(acl) => {
+                set += 1;
+                assert_eq!(theirs, (!acl.is_minimal()).then_some(acl), "{shown}");
+            }
+            Err(text::ResolveError::Unresolved { .. }) => {
+                dropped += 1;
+                rescued += usize::from(list.as_ref().is_some_and(|list| !list.is_minimal()));
+                assert_eq!(theirs, None, "{shown}");
+            }
+            Err(other) => panic!("{shown}: {other}"),
+        }
+    }
+    assert!(set > 30, "too few lists set: {set}");
+    assert!(dropped > 30, "too few lists dropped: {dropped}");
+    assert!(rescued > 30, "too few a recorded id answered: {rescued}");
+    tidy(&mut oracle, &dir);
+}
+
 /// Removes what the tests extracted and archived in `dir`.
 fn tidy(oracle: &mut Oracle, dir: &Path) {
     let args = ["-rf", "x", "tree", "probe", "escaped"].map(OsStr::new);

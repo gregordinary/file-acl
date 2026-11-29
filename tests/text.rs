@@ -4032,6 +4032,74 @@ fn a_name_is_resolved_and_a_recorded_id_is_its_fallback_or_its_answer() {
 }
 
 #[test]
+fn without_recorded_ids_only_the_lookups_say_whom_a_name_stands_for() {
+    let text = b"u::rw-,u:alice:rwx:1000,u:502:r--:502,g::r--,g:wheel:r--:77,m::rwx,o::---";
+    let recorded = text::parse(text).unwrap().unwrap();
+    let bare = recorded.clone().without_recorded_ids();
+    let with = |users: &[(u32, u16)], group: u32| {
+        let mut spec = vec![(Qualifier::UserObj, 6)];
+        spec.extend(users.iter().map(|&(id, bits)| (Qualifier::User(id), bits)));
+        spec.extend([
+            (Qualifier::GroupObj, 4),
+            (Qualifier::Group(group), 4),
+            (Qualifier::Mask, 7),
+            (Qualifier::Other, 0),
+        ]);
+        acl(&spec)
+    };
+    let unresolved = |tag, name: &[u8]| {
+        Err(ResolveError::Unresolved {
+            tag,
+            name: name.to_vec(),
+        })
+    };
+    let nobody = |_: &[u8]| None;
+    let alice = |name: &[u8]| (name == b"alice").then_some(2000);
+    for prefer in [Prefer::Name, Prefer::Id] {
+        // With its recorded ids, the text resolves with no lookup; without
+        // them, it stops at the first name.
+        assert_eq!(
+            recorded.resolve(nobody, nobody, prefer),
+            Ok(with(&[(502, 4), (1000, 7)], 77))
+        );
+        assert_eq!(
+            bare.resolve(nobody, nobody, prefer),
+            unresolved(Tag::User, b"alice")
+        );
+        assert_eq!(
+            bare.resolve(alice, nobody, prefer),
+            unresolved(Tag::Group, b"wheel")
+        );
+        // Every name answered, the answers are the list, and the entry
+        // naming an id is as it was.
+        assert_eq!(
+            bare.resolve(alice, group_id, prefer),
+            Ok(with(&[(502, 4), (2000, 7)], 10))
+        );
+        // A name nobody answers is left out, where its recorded id would
+        // have kept it.
+        let partial = bare.resolve_partial(nobody, group_id, prefer).unwrap();
+        assert_eq!(partial.list, with(&[(502, 4)], 10));
+        assert_eq!(partial.left_out, 1);
+    }
+    // A name is asked under `Prefer::Id`, which takes no id now.
+    let mut asked = Vec::new();
+    let users = |name: &[u8]| {
+        asked.push(name.to_vec());
+        None
+    };
+    assert!(bare.resolve(users, nobody, Prefer::Id).is_err());
+    assert_eq!(asked, [b"alice".to_vec()]);
+    // Nothing else of the text changes: it is the text with no fourth field.
+    let stripped = b"u::rw-,u:alice:rwx,u:502:r--,g::r--,g:wheel:r--,m::rwx,o::---";
+    let stripped = text::parse(stripped).unwrap().unwrap();
+    assert_eq!(bare, stripped);
+    assert!(bare.holds_names());
+    assert_eq!(bare.narrowed(), recorded.narrowed());
+    assert_eq!(stripped.clone().without_recorded_ids(), stripped);
+}
+
+#[test]
 fn a_name_nobody_answers_is_left_out_and_everyone_else_keeps_their_entry() {
     let parsed = text::parse(
         b"u::rw-,u:alice:---,u:bob:rw-,u:carol:r--:77,g::r--,g:staff:rw-,g:nosuch:rwx,m::rw-,o::r--",

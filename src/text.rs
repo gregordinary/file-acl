@@ -119,6 +119,7 @@
 //!
 //! GNU tar reads its records with libacl, after dropping a fourth field. A
 //! name it cannot resolve makes it drop the whole list.
+//! [`Parsed::without_recorded_ids`] reads names as it does.
 //!
 //! libarchive (bsdtar) reads the text with a reader of its own. It decodes no
 //! escape, and looks a name up as the text spells it. Where the lookup has no
@@ -313,6 +314,9 @@ impl TextEntry<&[u8]> {
 
 /// Which id [`Parsed::resolve`] gives an entry that holds both a name and,
 /// in its fourth field, an id.
+///
+/// Either takes the recorded id where the lookup has no answer.
+/// [`Parsed::without_recorded_ids`] is the reading that never takes it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Prefer {
     /// The id the caller's lookup gives the name, and the recorded id where
@@ -404,6 +408,46 @@ impl Parsed {
         self.entries
             .iter()
             .any(|entry| matches!(entry.who, Who::Name { .. }))
+    }
+
+    /// The text's entries without the ids recorded beside their names.
+    ///
+    /// A recorded id is the archive's word on another system's accounts.
+    /// Under either [`Prefer`], [`resolve`](Self::resolve) gives it to a name
+    /// the lookup has no answer for. The entry can then be for an account the
+    /// reading system knows by another name.
+    ///
+    /// Without recorded ids, only the lookups say whom a name stands for, and
+    /// a name with no answer is [`ResolveError::Unresolved`]. GNU tar reads
+    /// its records so: it drops the recorded ids, and the whole list where a
+    /// name has no answer.
+    ///
+    /// An entry naming an id keeps it, since it records no other.
+    ///
+    /// ```
+    /// use file_acl::text::{self, Prefer, ResolveError};
+    /// use file_acl::{Qualifier, Tag};
+    ///
+    /// let parsed = text::parse(b"u::rw-,u:alice:rwx:1000,g::r--,m::rwx,o::---")?
+    ///     .expect("the text holds a list");
+    ///
+    /// // No account here is named alice, and user 1000 is someone else.
+    /// let acl = parsed.resolve(|_| None, |_| None, Prefer::Name)?;
+    /// assert!(acl.perm(Qualifier::User(1000)).is_some());
+    /// assert_eq!(
+    ///     parsed.without_recorded_ids().resolve(|_| None, |_| None, Prefer::Name),
+    ///     Err(ResolveError::Unresolved { tag: Tag::User, name: b"alice".to_vec() })
+    /// );
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn without_recorded_ids(mut self) -> Parsed {
+        for entry in &mut self.entries {
+            if let Who::Name { recorded, .. } = &mut entry.who {
+                *recorded = None;
+            }
+        }
+        self
     }
 
     /// The list the text states, each name read through `user` or `group` as

@@ -14,6 +14,10 @@ changes, even when no signature of the public API does.
 
 ### Added
 
+- `Parsed::without_recorded_ids`, the reading in which an id recorded beside a
+  name is never taken. Only the caller's lookups then say whom a name stands
+  for, and a name with no answer is `ResolveError::Unresolved`. GNU tar reads
+  its records so, and the tests compare the two.
 - `ParseError::TooLong`, for a text whose entries there is no room to hold.
 
 ### Changed

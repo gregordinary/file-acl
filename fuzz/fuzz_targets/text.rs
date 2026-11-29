@@ -10,6 +10,8 @@
 //! - a parsed text resolves through lookups that answer some names and not
 //!   others, preferring either id, without panicking, and so do its
 //!   narrowing and its computed mask;
+//! - without its recorded ids, it resolves alike preferring either, and where
+//!   it resolves, to the list it states with them;
 //! - a list resolved is written in every spelling, with numeric ids and with
 //!   generated names, and each text reads back as the list; where the
 //!   spelling records ids, with no lookup too.
@@ -123,7 +125,13 @@ fuzz_target!(|input: &[u8]| {
                     round_trip(&acl, prefix);
                 }
             }
-            let _ = parsed.narrowed();
+            let bare = parsed.clone().without_recorded_ids();
+            let resolved = bare.resolve(lookup, lookup, Prefer::Name);
+            assert_eq!(bare.resolve(lookup, lookup, Prefer::Id), resolved);
+            if resolved.is_ok() {
+                assert_eq!(parsed.resolve(lookup, lookup, Prefer::Name), resolved);
+            }
+            assert_eq!(bare.narrowed(), parsed.narrowed());
             let _ = parsed
                 .clone()
                 .with_computed_mask()

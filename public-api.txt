@@ -151,6 +151,7 @@ pub fn file_acl::text::Parsed::narrowed(&self) -> core::result::Result<file_acl:
 pub fn file_acl::text::Parsed::resolve(&self, impl core::ops::function::FnMut(&[u8]) -> core::option::Option<u32>, impl core::ops::function::FnMut(&[u8]) -> core::option::Option<u32>, file_acl::text::Prefer) -> core::result::Result<file_acl::Acl, file_acl::text::ResolveError>
 pub fn file_acl::text::Parsed::resolve_partial(&self, impl core::ops::function::FnMut(&[u8]) -> core::option::Option<u32>, impl core::ops::function::FnMut(&[u8]) -> core::option::Option<u32>, file_acl::text::Prefer) -> core::result::Result<file_acl::Partial, file_acl::Invalid>
 pub fn file_acl::text::Parsed::with_computed_mask(self) -> file_acl::text::Parsed
+pub fn file_acl::text::Parsed::without_recorded_ids(self) -> file_acl::text::Parsed
 impl core::marker::Freeze for file_acl::text::Parsed
 impl core::marker::Send for file_acl::text::Parsed
 impl core::marker::Sync for file_acl::text::Parsed
