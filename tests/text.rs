@@ -3913,6 +3913,10 @@ fn each_error_says_what_failed() {
             ParseError::Separator { at: 7 },
             "an entry is followed at byte 7 by something other than a separator",
         ),
+        (
+            ParseError::TooLong { len: 400_000_000 },
+            "the text is 400000000 bytes long, and there is no room to hold what it states",
+        ),
     ];
     for (error, message) in messages {
         assert_eq!(error.to_string(), *message);

@@ -12,6 +12,10 @@ changes, even when no signature of the public API does.
 
 ## [Unreleased]
 
+### Added
+
+- `ParseError::TooLong`, for a text whose entries there is no room to hold.
+
 ### Changed
 
 - `text::parse` refuses a name that begins with spaces or tabs and then `#`
@@ -30,6 +34,15 @@ changes, even when no signature of the public API does.
   named `-+0` as an entry for root's group.
 - `ParseError::Qualifier` gives the offset of the `#`, which is the
   qualifier's where no blank comes before it.
+
+### Fixed
+
+- `text::parse` refuses a text with more entries than a list can hold, with
+  `ParseError::TooLong`. On a 32-bit target, version 0.1.0 panicked on a text
+  of 358 megabytes or more of the shortest entries. `text::parse` also refuses
+  a text whose entries or names the allocator has no room for, where version
+  0.1.0 aborted the process. Its documentation says what a text's entries
+  take.
 
 ## [0.1.0] - 2026-11-25
 

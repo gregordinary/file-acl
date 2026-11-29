@@ -152,10 +152,20 @@ use crate::mode::computed_mask;
 /// its names stand for ids, so a text that parses can still state no valid
 /// list.
 ///
+/// # Length
+///
+/// A text can be of any length, and a caller reading texts from a source it
+/// does not control bounds theirs. The room a text's entries take is linear
+/// in its length. A text of the shortest entries takes the most: ten times
+/// its length on a 64-bit target, and six times on a 32-bit one. An
+/// allocator's own cost for each name adds to it. The longest list the kernel
+/// takes has [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES) entries.
+///
 /// # Errors
 ///
 /// [`ParseError`] naming the first fault in the text, and the byte offset it
-/// is found at.
+/// is found at. A text with no fault whose entries cannot be held is
+/// [`ParseError::TooLong`].
 pub fn parse(text: &[u8]) -> Result<Option<Parsed>, ParseError> {
     // Each rule is libacl's as measured, or one of the differences the
     // module's documentation states. `tests/text.rs` compares them with it:
@@ -179,20 +189,52 @@ pub fn parse(text: &[u8]) -> Result<Option<Parsed>, ParseError> {
     // entry held already takes several times the room of its text. The
     // first reading holds nothing, so it allocates nothing but the room to
     // decode an escaped name in.
-    let count = read_entries(text, |_| {})?;
+    let count = read_entries(text, |_| Ok(()))?;
     if count == 0 {
         return Err(ParseError::NoEntry);
     }
-    let mut entries = Vec::with_capacity(count);
-    read_entries(text, |entry| entries.push(entry.held()))?;
+    let too_long = ParseError::TooLong { len: text.len() };
+    let mut entries = room_for(count).ok_or(too_long)?;
+    read_entries(text, |entry| {
+        entries.push(entry.held().ok_or(too_long)?);
+        Ok(())
+    })?;
     Ok(Some(Parsed { entries }))
 }
 
+/// The most entries [`parse`] holds, so that no list made of them is longer
+/// than a `Vec` can be. That is `isize::MAX` bytes, past which making room
+/// panics. A 64-bit target has no text so long. A 32-bit one can.
+///
+/// A [`TextEntry`] is held for each, and one more for the mask
+/// [`Parsed::with_computed_mask`] adds. [`Parsed::objects`] makes a list of
+/// [`Entry`]s whose length it does not know. A `Vec` so grown has room for
+/// fewer than twice the entries it holds. No other list made of a parsed text
+/// takes more.
+const MOST_ENTRIES: usize = {
+    let held = size_of::<TextEntry>();
+    let grown = 2 * size_of::<Entry>();
+    isize::MAX.unsigned_abs() / if held > grown { held } else { grown } - 1
+};
+
+/// Room for `count` entries and no more, or `None` where they cannot be held:
+/// there are more than [`MOST_ENTRIES`], or the allocator refuses the room.
+fn room_for(count: usize) -> Option<Vec<TextEntry>> {
+    let mut entries = Vec::new();
+    if count > MOST_ENTRIES || entries.try_reserve_exact(count).is_err() {
+        return None;
+    }
+    Some(entries)
+}
+
 /// Reads the entries of `text`, which holds no NUL, giving each to `each` in
-/// order, and returns how many there are. An entry's name is borrowed, from
-/// the text or from the room its escapes are decoded in, until the next
-/// entry is read.
-fn read_entries(text: &[u8], mut each: impl FnMut(TextEntry<&[u8]>)) -> Result<usize, ParseError> {
+/// order until it fails, and returns how many there are. An entry's name is
+/// borrowed, from the text or from the room its escapes are decoded in, until
+/// the next entry is read.
+fn read_entries(
+    text: &[u8],
+    mut each: impl FnMut(TextEntry<&[u8]>) -> Result<(), ParseError>,
+) -> Result<usize, ParseError> {
     let mut cursor = Cursor { text, rest: text };
     let mut decoded = Vec::new();
     let mut count: usize = 0;
@@ -203,7 +245,7 @@ fn read_entries(text: &[u8], mut each: impl FnMut(TextEntry<&[u8]>)) -> Result<u
             // `end_of_entry` reads every comment after the first entry.
             Some(b'#') => return Err(ParseError::LeadingComment { at: cursor.at() }),
             Some(_) => {
-                each(cursor.entry(&mut decoded)?);
+                each(cursor.entry(&mut decoded)?)?;
                 cursor.end_of_entry()?;
                 // An entry is at least one byte of the text, so the count
                 // stays below its length.
@@ -245,21 +287,27 @@ enum Who<N = Vec<u8>> {
 }
 
 impl TextEntry<&[u8]> {
-    /// The entry with its name held, in exactly the room it takes.
-    fn held(self) -> TextEntry {
+    /// The entry with its name held, in exactly the room it takes, or `None`
+    /// where the allocator refuses that room.
+    fn held(self) -> Option<TextEntry> {
         let who = match self.who {
             Who::Nobody => Who::Nobody,
             Who::Id(id) => Who::Id(id),
-            Who::Name { name, recorded } => Who::Name {
-                name: name.to_vec(),
-                recorded,
-            },
+            Who::Name { name, recorded } => {
+                let mut held = Vec::new();
+                held.try_reserve_exact(name.len()).ok()?;
+                held.extend_from_slice(name);
+                Who::Name {
+                    name: held,
+                    recorded,
+                }
+            }
         };
-        TextEntry {
+        Some(TextEntry {
             tag: self.tag,
             who,
             perm: self.perm,
-        }
+        })
     }
 }
 
@@ -448,6 +496,7 @@ impl Parsed {
         }
         if named && !held {
             // Room for the one entry, where `push` alone would double it.
+            // `parse` holds few enough that one more is not too many.
             self.entries.reserve_exact(1);
             self.entries.push(TextEntry {
                 tag: Tag::Mask,
@@ -497,6 +546,8 @@ impl Parsed {
     /// whatever the named entries stand for. Those include a mask wherever the
     /// text names someone.
     fn objects(&self) -> Result<Acl, Invalid> {
+        // Most texts hold four or fewer, so the list is grown as it is made.
+        // `MOST_ENTRIES` keeps its room within what a `Vec` can be.
         let objects = self
             .entries
             .iter()
@@ -545,7 +596,7 @@ impl TextEntry {
 }
 
 /// Why a text states no list: the first fault in it, and the byte offset
-/// it is found at.
+/// it is found at. Or why it cannot be held ([`TooLong`](Self::TooLong)).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum ParseError {
@@ -635,6 +686,13 @@ pub enum ParseError {
         /// The offset of what follows.
         at: usize,
     },
+    /// The text's entries, or a name in it, take more room than a list can
+    /// have or than the allocator gives. The text is hundreds of megabytes
+    /// long, or memory has run out. [`parse`] says what a text's entries take.
+    TooLong {
+        /// The text's length, in bytes.
+        len: usize,
+    },
 }
 
 impl fmt::Display for ParseError {
@@ -690,6 +748,10 @@ impl fmt::Display for ParseError {
             ParseError::Separator { at } => write!(
                 f,
                 "an entry is followed at byte {at} by something other than a separator"
+            ),
+            ParseError::TooLong { len } => write!(
+                f,
+                "the text is {len} bytes long, and there is no room to hold what it states"
             ),
         }
     }
@@ -859,6 +921,11 @@ pub enum Names {
 /// The text of `acl` in `spelling`, every user and group named by id.
 ///
 /// [`parse`] reads it back as `acl`, and so does libacl.
+///
+/// # Panics
+///
+/// As [`write_named`] does, for a list of more than a hundred million entries
+/// on a 32-bit target.
 #[must_use]
 pub fn write(acl: &Acl, spelling: Spelling) -> Vec<u8> {
     write_named(acl, spelling, |_| None::<&[u8]>, |_| None::<&[u8]>)
@@ -892,6 +959,13 @@ pub fn write(acl: &Acl, spelling: Spelling) -> Vec<u8> {
 /// id, read the text back as `acl`. libacl reads it back as `acl` too, given
 /// the same account database, where `spelling` writes [`Names::Alone`]. It
 /// refuses a fourth field.
+///
+/// # Panics
+///
+/// Where the text takes more room than a `Vec` can have, `isize::MAX` bytes.
+/// Names longer than their ids can double the room the text needs. Only a
+/// 32-bit target can run out of it. It takes a list of tens of millions of
+/// entries, or names of hundreds of megabytes together.
 #[must_use]
 pub fn write_named<U: AsRef<[u8]>, G: AsRef<[u8]>>(
     acl: &Acl,
@@ -1195,7 +1269,7 @@ impl<'a> Cursor<'a> {
         };
         let qualifier_at = self.at();
         let raw = self.take_while(|byte| !matches!(byte, b':' | b','));
-        let who = qualifier(raw, qualifier_at, decoded)?;
+        let who = qualifier(raw, qualifier_at, self.text.len(), decoded)?;
         if !self.eat(b':') {
             return Err(ParseError::Incomplete { at: self.at() });
         }
@@ -1296,9 +1370,11 @@ impl<'a> Cursor<'a> {
 /// Whom a user or group entry's qualifier names: `None` where it is empty,
 /// for the owner or the owning group. A name is borrowed from `raw` where it
 /// holds no escape, and otherwise decoded into `decoded` and borrowed from it.
+/// `len` is the length of the text `raw` is found in, at the offset `at`.
 fn qualifier<'d>(
     raw: &'d [u8],
     at: usize,
+    len: usize,
     decoded: &'d mut Vec<u8>,
 ) -> Result<Option<Who<&'d [u8]>>, ParseError> {
     if raw.is_empty() {
@@ -1323,6 +1399,12 @@ fn qualifier<'d>(
         .position(|byte| matches!(byte, b'\n' | b'\r'))
         .map(|offset| at.saturating_add(offset));
     let name = if raw.contains(&b'\\') {
+        // The room is reserved here, so that a name with none is refused
+        // where pushing its bytes would abort the process.
+        decoded.clear();
+        if decoded.try_reserve(raw.len()).is_err() {
+            return Err(ParseError::TooLong { len });
+        }
         unescape(raw, at, decoded).map_err(|error| match (error, line_end) {
             (ParseError::Escape { at: escape }, Some(end)) if end < escape => {
                 ParseError::LineEnd { at: end }
@@ -1344,12 +1426,10 @@ fn qualifier<'d>(
     }
 }
 
-/// Writes `raw` with its escapes decoded into `decoded`, in place of what it
-/// held. A `\` and three octal digits become the byte they give, `\\` one
-/// backslash, and any other backslash stays itself.
+/// Writes `raw` with its escapes decoded into `decoded`, which is empty and
+/// has room for it. A `\` and three octal digits become the byte they give,
+/// `\\` one backslash, and any other backslash stays itself.
 fn unescape(raw: &[u8], at: usize, decoded: &mut Vec<u8>) -> Result<(), ParseError> {
-    decoded.clear();
-    decoded.reserve(raw.len());
     let mut rest = raw;
     while let Some((&byte, after)) = rest.split_first() {
         if byte != b'\\' {
@@ -1391,7 +1471,12 @@ fn unescape(raw: &[u8], at: usize, decoded: &mut Vec<u8>) -> Result<(), ParseErr
 mod tests {
     use alloc::vec::Vec;
 
-    use super::{Names, Parsed, Separator, Spelling, Tags, Who, parse, write};
+    use core::mem::size_of;
+
+    use super::{
+        MOST_ENTRIES, Names, Parsed, Separator, Spelling, Tags, TextEntry, Who, parse, room_for,
+        write,
+    };
     use crate::{Acl, Entry, Perm, Qualifier};
 
     /// The room `parsed` holds its names in, in bytes.
@@ -1406,10 +1491,11 @@ mod tests {
             .sum()
     }
 
-    /// A text's entries are held with no room to spare, and its names in no
-    /// more room than the text takes. What `parse` keeps is therefore one
-    /// `TextEntry` per entry and at most the text's length again. That holds
-    /// at every count, one just past a power of two among them.
+    /// A text's entries and names are held with no room to spare, and its
+    /// names in no more room than the text takes. What `parse` keeps is
+    /// therefore one `TextEntry` per entry and at most the text's length
+    /// again. That holds at every count, one just past a power of two among
+    /// them.
     #[test]
     fn a_parsed_text_holds_its_entries_and_no_more() {
         let mut texts: Vec<Vec<u8>> = Vec::new();
@@ -1430,6 +1516,11 @@ mod tests {
                 .expect("the text holds a list");
             assert_eq!(parsed.entries.capacity(), parsed.entries.len());
             assert!(name_room(&parsed) <= text.len());
+            for entry in &parsed.entries {
+                if let Who::Name { name, .. } = &entry.who {
+                    assert_eq!(name.capacity(), name.len());
+                }
+            }
         }
         let parsed = parse(b"u::rw-,u:1:r,g::r,o::-")
             .expect("the text parses")
@@ -1437,6 +1528,40 @@ mod tests {
             .with_computed_mask();
         assert_eq!(parsed.entries.len(), 5);
         assert_eq!(parsed.entries.capacity(), parsed.entries.len());
+    }
+
+    /// Entries too many for a `Vec` to hold are refused, where making room
+    /// for them would panic. A text of so many is hundreds of megabytes on a
+    /// 32-bit target, so the room is asked for alone.
+    #[test]
+    fn entries_too_many_to_hold_are_refused() {
+        let most = usize::MAX / 2;
+        for count in [
+            MOST_ENTRIES + 1,
+            most / size_of::<TextEntry>(),
+            most / size_of::<TextEntry>() + 1,
+            most,
+            usize::MAX,
+        ] {
+            assert!(room_for(count).is_none(), "{count}");
+        }
+        // Where the most are held, a mask added to them, and the entries
+        // naming no one in a list grown to nearly twice its length, each fit.
+        assert!((MOST_ENTRIES + 1) * size_of::<TextEntry>() <= most);
+        assert!(MOST_ENTRIES * 2 * size_of::<Entry>() <= most);
+        let room = room_for(3).expect("room for three entries");
+        assert_eq!((room.len(), room.capacity()), (0, 3));
+    }
+
+    /// A parsed text takes no more than `parse`'s documentation says: ten
+    /// times the shortest entry's text, or six on a 32-bit target.
+    #[test]
+    fn an_entry_takes_the_room_documented() {
+        let shortest = "m:r,".len();
+        let times = if usize::BITS > 32 { 10 } else { 6 };
+        assert!(size_of::<TextEntry>() <= shortest * times);
+        // The shortest entry with a name, whose one byte is held beside it.
+        assert!(size_of::<TextEntry>() < "u:a:r,".len() * times);
     }
 
     /// A list written by id is written into exactly the room it takes, in

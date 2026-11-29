@@ -240,6 +240,10 @@ with `cargo +nightly fuzz run <target> <file>`.
   directly, mark the smallest item that holds it with
   `#[expect(lint, reason = "...")]`. The reason states the invariant that
   makes it safe.
+- **Room a text sets is asked for fallibly.** A `Vec` asked for more room than
+  it can have panics, and no lint finds it. Room whose size a text sets is
+  asked for with `try_reserve`, or is shown to be no more than room already
+  held.
 - **Bounded work.** Reading and writing are linear in their input, but for
   sorting a list's entries, which is `O(n log n)`. Nothing recurses on the
   input.

@@ -85,6 +85,8 @@ pub file_acl::text::ParseError::Separator
 pub file_acl::text::ParseError::Separator::at: usize
 pub file_acl::text::ParseError::Tag
 pub file_acl::text::ParseError::Tag::at: usize
+pub file_acl::text::ParseError::TooLong
+pub file_acl::text::ParseError::TooLong::len: usize
 impl core::error::Error for file_acl::text::ParseError
 impl core::fmt::Display for file_acl::text::ParseError
 pub fn file_acl::text::ParseError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result

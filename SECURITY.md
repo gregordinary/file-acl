@@ -45,6 +45,11 @@ advisory names the reporter unless you ask otherwise.
   documentation lists where file-acl reads or writes otherwise than they do,
   on purpose. A difference it does not list is a defect, welcome as an
   ordinary issue unless it is one of the cases above.
+- **How long a text is.** file-acl reads a text of any length, and holds up to
+  ten times the text's length for its entries, as `text::parse` documents. A
+  caller reading texts from a source it does not control bounds their length.
+  A text there is no room to hold is refused. Once a list is held, an
+  allocation the system refuses aborts the process, as Rust's collections do.
 - **What a name means.** file-acl looks up no user or group name: the caller
   answers each one. A lookup that answers wrongly is the caller's.
 
