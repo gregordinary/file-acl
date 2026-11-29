@@ -124,7 +124,9 @@ cargo test
 ```
 
 The library has no dependencies. The fuzzing harness in `fuzz/` has its own
-(see "Fuzzing").
+(see "Fuzzing"). The library builds for any target with an allocator and
+pointers of 32 bits or more. Its tests compile on Unix alone, and their
+references are on Linux.
 
 ## Before opening a pull request
 
@@ -151,6 +153,11 @@ pinned toolchain, and needs that toolchain installed. The last two check the
 licenses, advisories and sources of two dependency graphs: the library's,
 and the fuzzing harness's, which holds the only third-party crates. They
 need [cargo-deny](https://github.com/EmbarkStudios/cargo-deny).
+
+The minimum supported Rust version is `rust-version` in `Cargo.toml`. A
+release that raises it is a new minor version, such as 0.2.0 after 0.1.x.
+Every patch release, a security fix among them, builds with the compiler
+its minor version's first release did.
 
 CI also runs the tests on s390x, a big-endian target, under qemu-user. The
 binary form is little-endian on every host. Only a big-endian build shows a
@@ -247,8 +254,8 @@ with `cargo +nightly fuzz run <target> <file>`.
 - **Bounded work.** Reading and writing are linear in their input, but for
   sorting a list's entries, which is `O(n log n)`. Nothing recurses on the
   input.
-- **`no_std` with `alloc`.** The library needs an allocator and nothing else
-  from its platform.
+- **`no_std` with `alloc`.** The library needs an allocator and pointers of
+  32 bits or more, and nothing else from its platform.
 - **Errors are typed and say what.** An error names the rule broken and the
   entry that broke it, as structured fields rather than strings. Error enums
   are `#[non_exhaustive]`, so a new kind of failure is not a breaking change,

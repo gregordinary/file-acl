@@ -28,10 +28,48 @@ order are the kernel's and libacl's. Around that model, it covers:
   a user namespace's map.
 
 It does no I/O: reading and writing extended attributes, and looking up user
-and group names, are the caller's. It contains no `unsafe` code, has no
-dependencies, and needs nothing from its platform but an allocator. Its rules
-are the kernel's, libacl's, GNU tar's, libarchive's and star's as measured,
-and its tests compare it with them.
+and group names, are the caller's. It contains no `unsafe` code and has no
+dependencies. It needs nothing from its platform but an allocator and
+pointers of 32 bits or more. Its rules are the kernel's, libacl's, GNU tar's,
+libarchive's and star's as measured, and its tests compare it with them.
+
+## Example
+
+A list's text is read, its names are looked up, and the list is written as
+the value of the attribute that holds it:
+
+```rust
+use std::error::Error;
+
+use file_acl::text::{self, Prefer};
+use file_acl::{Perm, Qualifier, xattr};
+
+fn main() -> Result<(), Box<dyn Error>> {
+    // A `SCHILY.acl.access` record, or what `getfacl --omit-header` prints.
+    let text = b"user::rw-\nuser:alice:rw-\ngroup::r--\nmask::rw-\nother::---\n";
+    let parsed = text::parse(text)?.expect("the text holds a list");
+
+    // The caller says whom each name stands for: here, alice is user 1000.
+    let users = |name: &[u8]| (name == b"alice").then_some(1000);
+    let groups = |_: &[u8]| None;
+    let acl = parsed.resolve(users, groups, Prefer::Name)?;
+    assert_eq!(acl.perm(Qualifier::User(1000)), Some(Perm::READ | Perm::WRITE));
+    assert_eq!(acl.mode_bits(), 0o660);
+
+    // The value to set as the file's `system.posix_acl_access` attribute.
+    let value = xattr::encode(&acl);
+    assert_eq!(xattr::decode(&value)?, Some(acl));
+    Ok(())
+}
+```
+
+[The documentation](https://docs.rs/file-acl) describes each form, and lists
+the differences from libacl.
+
+## Rust version
+
+file-acl needs Rust 1.88 or later. A release that needs a later one is a new
+minor version, such as 0.2.0 after 0.1.x.
 
 ## License
 

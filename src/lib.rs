@@ -9,9 +9,10 @@
 //! a translation ([`Acl::map_ids`]).
 //!
 //! It does no I/O: reading and writing extended attributes, and looking up
-//! user and group names, are the caller's. It contains no `unsafe` code, has
-//! no dependencies, and needs nothing from its platform but an allocator. It
-//! is in early development. Its API is not yet stable.
+//! user and group names, are the caller's. It contains no `unsafe` code and
+//! has no dependencies. It needs nothing from its platform but an allocator
+//! and pointers of 32 bits or more. It is in early development. Its API is not
+//! yet stable.
 //!
 //! An [`Acl`] is a list of [`Entry`]s, each granting a [`Perm`] to the user or
 //! group its [`Qualifier`] names. An `Acl` is always valid, as the kernel and
@@ -157,3 +158,8 @@ pub mod xattr;
 
 pub use acl::{Acl, Entry, Invalid, Perm, Qualifier, Tag, UNDEFINED_ID};
 pub use map::{MapError, Partial};
+
+// The README's example is compiled as a doctest, so it keeps to the API.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

@@ -19,6 +19,8 @@ changes, even when no signature of the public API does.
   for, and a name with no answer is `ResolveError::Unresolved`. GNU tar reads
   its records so, and the tests compare the two.
 - `ParseError::TooLong`, for a text whose entries there is no room to hold.
+- A promise on the minimum supported Rust version: only a new minor version
+  raises it, such as 0.2.0 after 0.1.x.
 
 ### Changed
 
@@ -51,6 +53,8 @@ changes, even when no signature of the public API does.
   group's qualifier with no colon between it and the tag (`user5:r--`). It
   keeps a line end anywhere in the run of blanks and line ends a name begins
   with, not only as the first byte. `text::parse` refuses both, as it did.
+- The documentation of what the library needs from its platform: an allocator,
+  and pointers of 32 bits or more.
 
 ## [0.1.0] - 2026-11-25
 
