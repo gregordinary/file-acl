@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a list file-acl reads or writes otherwise than the kernel, libacl, GNU tar, bsdtar or star, or another defect.
+description: Report a list that file-acl reads or writes differently from the kernel, libacl, GNU tar, bsdtar or star, or another defect.
 labels: ["bug"]
 body:
   - type: markdown
@@ -9,10 +9,9 @@ body:
         described in
         [SECURITY.md](https://github.com/gregordinary/file-acl/blob/main/SECURITY.md).
 
-        The cases where file-acl reads or writes otherwise than a reference
-        on purpose are documented. The `text` module lists them for the text
-        form, and `xattr::decode` for the binary form. A case listed there is
-        not a new defect.
+        Some differences from the references are on purpose. The
+        documentation lists them: in the `text` module for the text form, and
+        in `xattr::decode` for the binary form. Please check there first.
   - type: textarea
     id: summary
     attributes:
@@ -34,7 +33,7 @@ body:
   - type: textarea
     id: answers
     attributes:
-      label: What the reference and file-acl answer
+      label: What the reference and file-acl do
       description: >
         What the kernel, `getfacl`, `setfacl`, GNU tar, bsdtar (libarchive)
         or star does with the input, and what file-acl returned.

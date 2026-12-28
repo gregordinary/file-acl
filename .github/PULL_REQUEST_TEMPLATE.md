@@ -1,25 +1,25 @@
-<!-- A change is best agreed in an issue before it is written; see
-     CONTRIBUTING.md. Link that issue here if there is one. -->
+<!-- Agree a change in an issue before you write it, as CONTRIBUTING.md says.
+     If there is an issue, link it here. -->
 
 ## What this changes
 
-<!-- The change in the repository's own terms: what the code now does. -->
+<!-- What the code now does, in the repository's own terms. -->
 
 ## Why
 
-<!-- The reasoning, where it is not obvious from the change itself. -->
+<!-- The reasoning, if it isn't obvious from the change itself. -->
 
 ## Checks
 
-<!-- CI runs all of these; running them locally first is faster than a round
-     trip. See CONTRIBUTING.md. -->
+<!-- CI runs all of these. Run them locally first, since that is faster than
+     waiting for CI. See CONTRIBUTING.md. -->
 
 - [ ] `cargo fmt --check`
 - [ ] `cargo clippy --workspace --all-targets --all-features -- -D warnings`
 - [ ] The same two for the fuzzing harness, with
       `--manifest-path fuzz/Cargo.toml`
 - [ ] `cargo test --workspace --all-features`, with the `FILE_ACL_REQUIRE_*`
-      variables set where the references are available, and the same with
+      variables set if the references are available, and the same with
       `--target i686-unknown-linux-musl`
 - [ ] `cargo doc --workspace --all-features --no-deps` with `RUSTDOCFLAGS='-D warnings'`
 - [ ] `cargo build --lib --target thumbv7em-none-eabihf`
@@ -39,6 +39,6 @@
 
 - [ ] No list is accepted, refused, read or written differently, **or** the
       description says which, and a comparison test shows the reference's
-      answer
+      behavior
 - [ ] A difference from a reference the change introduces or leaves is
       listed in the documentation

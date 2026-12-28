@@ -1,42 +1,41 @@
 # file-acl
 
-POSIX.1e access control lists as data, in safe Rust.
+file-acl is a Rust library for POSIX access control lists, the lists that
+`getfacl` shows and `setfacl` changes. It's written in safe Rust and has no
+dependencies.
 
-file-acl is in early development. Its API is not yet stable.
+It treats a list as data: it reads one, checks it and writes it back out. It
+does no I/O, so your program reads and writes the extended
+attributes and looks up user and group names.
 
-It holds the model of a POSIX access control list: its entries, the rules a
-valid list keeps, and the canonical order of its entries. The rules and the
-order are the kernel's and libacl's. Around that model, it covers:
+## What it covers
 
-- The version-2 binary form the `system.posix_acl_access` and
-  `system.posix_acl_default` extended attributes hold. It accepts a value
-  where the kernel accepts one in the initial user namespace, but for one
-  naming a user or group twice. It names the rule a refused value breaks.
-- The text form tar's `SCHILY.acl.*` records hold and `getfacl --omit-header`
-  prints. It reads the text as libacl does, but for the differences its
-  `text` module lists, and resolves names through lookups the caller gives.
-  It writes the text as GNU tar does, with names where the caller has them.
-  It can also write each name's id beside it, as star and libarchive do.
-  star, GNU tar and libarchive all read that form in star's spelling
-  (`Spelling::STAR`).
-- The rules that tie a list to a file's mode, as the kernel keeps them. They
-  say what setting a list does to the mode, whether the list is stored, and
-  what `chmod` does to it. They also give the list to set in place of one a
-  file cannot have. They serve a program writing files with no kernel to
-  ask, such as one building a filesystem image.
-- The restatement of a list's ids through a caller's translation, as across
-  a user namespace's map.
+- **The attribute value.** It reads and writes the binary form that the
+  `system.posix_acl_access` and `system.posix_acl_default` extended attributes
+  hold (version 2). It accepts what the kernel accepts in the initial user
+  namespace, except a value that names the same user or group twice. If it
+  refuses a value, the error says which rule the value breaks.
+- **The text form.** It reads and writes the text that `getfacl --omit-header`
+  prints and that tar's `SCHILY.acl.*` records hold. It reads the text the way
+  libacl does, apart from the differences the `text` module lists, and writes
+  it the way GNU tar does. It can also write each name's id beside the name, as
+  star and libarchive do. GNU tar, star and libarchive all read that form when
+  it's spelled star's way (`Spelling::STAR`).
+- **The file's mode.** It works out what the kernel would do. That covers how
+  setting a list changes the mode, whether the list is stored, and what `chmod`
+  does to it. If a file can't have a list, it works out a plain mode to use
+  instead. Use it in a program that writes files with no kernel to ask, such as
+  one that builds a filesystem image.
+- **Id translation.** It rewrites the user and group ids in a list through a
+  translation you supply, such as a user namespace's map.
 
-It does no I/O: reading and writing extended attributes, and looking up user
-and group names, are the caller's. It contains no `unsafe` code and has no
-dependencies. It needs nothing from its platform but an allocator and
-pointers of 32 bits or more. Its rules are the kernel's, libacl's, GNU tar's,
-libarchive's and star's as measured, and its tests compare it with them.
+These rules come from running the kernel, libacl, GNU tar, libarchive and star,
+and the tests compare file-acl with them.
 
 ## Example
 
-A list's text is read, its names are looked up, and the list is written as
-the value of the attribute that holds it:
+Read a list's text, look up its names, and write the list as the value of the
+attribute that holds it:
 
 ```rust
 use std::error::Error;
@@ -66,12 +65,24 @@ fn main() -> Result<(), Box<dyn Error>> {
 [The documentation](https://docs.rs/file-acl) describes each form, and lists
 the differences from libacl.
 
-## Rust version
+## Requirements
 
-file-acl needs Rust 1.88 or later. A release that needs a later one is a new
-minor version, such as 0.2.0 after 0.1.x.
+file-acl needs Rust 1.88 or later. A release that needs a later version of Rust
+is a new minor version, such as 0.2.0 after 0.1.x.
+
+It's `no_std`, so all it needs from the platform is an allocator, and pointers
+of 32 bits or more. It contains no `unsafe` code.
+
+## Status
+
+file-acl is in early development, and its API can still change.
+
+If you find a security problem, please follow [SECURITY.md](SECURITY.md)
+instead of opening an issue.
 
 ## License
+
+<!-- prose-lint: off -- license text, quoted verbatim. -->
 
 Licensed under either of
 
@@ -79,3 +90,5 @@ Licensed under either of
 - MIT license ([LICENSE-MIT](LICENSE-MIT))
 
 at your option.
+
+<!-- prose-lint: on -->

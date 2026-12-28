@@ -14,9 +14,9 @@ body:
     attributes:
       label: What you have in mind
       description: >
-        An API, a form of list file-acl does not read or write, a tool whose
-        spelling it does not follow: whatever shape you imagine. A sketch is
-        enough. The shape is open to discussion.
+        This can be an API, a form of list that file-acl does not read or
+        write, or a tool whose spelling it does not follow. A sketch is
+        enough, and the design is open to discussion.
   - type: textarea
     id: material
     attributes:
