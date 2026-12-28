@@ -159,7 +159,8 @@ Some of them need an explanation:
 - The last two check the licenses, advisories and sources of two dependency
   graphs: the library's, and the fuzzing harness's, which holds the only
   third-party crates. They need
-  [cargo-deny](https://github.com/EmbarkStudios/cargo-deny).
+  [cargo-deny](https://github.com/EmbarkStudios/cargo-deny). `drift.yml` checks
+  the advisories weekly too, since a new one can appear without any change here.
 
 The minimum supported Rust version is `rust-version` in `Cargo.toml`. A release
 that raises it is a new minor version, such as 0.2.0 after 0.1.x. Every patch

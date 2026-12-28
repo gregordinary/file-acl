@@ -3,13 +3,14 @@ name: Drift
 # The comparisons with two references, run with each one's newest release:
 # bsdtar (libarchive) extracting the text file-acl writes, and file-acl reading
 # the records bsdtar writes; and libacl reading and checking the text form, and
-# answering the mode rules, beside file-acl.
+# answering the mode rules, beside file-acl. The dependencies are also checked
+# against the newest advisories.
 #
 # Its own workflow rather than a job in CI, because it reaches the network for
-# whatever libarchive and libacl have released. A reference changes when it
-# releases, not when a pull request changes this code, so it runs on a
-# schedule and never on a pull request. CI runs the same comparisons with
-# Ubuntu's bsdtar and libacl on every change.
+# whatever libarchive, libacl and the advisory database have released. Those
+# change when they release, not when a pull request changes this code, so it
+# runs on a schedule and never on a pull request. CI runs the same comparisons
+# with Ubuntu's bsdtar and libacl, and the same check, on every change.
 on:
   schedule:
     # Weekly, early on a Monday.
@@ -222,3 +223,25 @@ jobs:
         env:
           FILE_ACL_REQUIRE_LIBACL: '1'
           FILE_ACL_REQUIRE_USERNS: '1'
+
+  advisories:
+    name: The dependencies against the newest advisories
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the library's dependencies
+        # A failure is the finding: an advisory published since the last
+        # change names a crate one of the two lockfiles holds. Licenses and
+        # sources change only with a commit, so they are left to CI.
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check advisories
+      - name: Check the fuzzing harness's dependencies
+        # A workspace of its own, which holds the only third-party crates.
+        uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          manifest-path: fuzz/Cargo.toml
+          command: check advisories
