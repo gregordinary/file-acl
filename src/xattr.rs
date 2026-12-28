@@ -1,11 +1,10 @@
 //! The binary form: the value of the `system.posix_acl_access` and
 //! `system.posix_acl_default` extended attributes.
 //!
-//! A value is a 4-byte header holding the version, 2, and then one 8-byte
-//! record per entry. A record holds the entry's tag ([`Tag::to_raw`]), its
-//! permissions ([`Perm::bits`]) and its id, as 16-, 16- and 32-bit
-//! little-endian integers. It is the form Linux's `getxattr` and `setxattr`
-//! give and take.
+//! A value is a 4-byte header that holds the version, 2, followed by one 8-byte
+//! record for each entry. A record holds the entry's tag ([`Tag::to_raw`]), its
+//! permissions ([`Perm::bits`]) and its id, as little-endian integers of 16, 16
+//! and 32 bits. Linux's `getxattr` and `setxattr` use this form.
 //!
 //! ```
 //! use file_acl::{Perm, Qualifier, xattr};
@@ -26,16 +25,16 @@
 //!
 //! # Length
 //!
-//! The kernel takes an extended attribute's value of at most 65,536 bytes
-//! ([`MAX_LEN`]). A value therefore holds at most 8,191 entries
-//! ([`MAX_ENTRIES`]): a 4-byte header and 8,191 8-byte records make 65,532
-//! bytes. [`decode`] refuses a longer value, and
-//! [`mode::set`](crate::mode::set) a longer list, before anything else, as
-//! the kernel does. [`encode`] writes a value for a list of any length.
+//! The kernel takes an extended attribute value of at most 65,536 bytes
+//! ([`MAX_LEN`]). That is room for 8,191 entries ([`MAX_ENTRIES`]), since a
+//! 4-byte header and 8,191 8-byte records make 65,532 bytes. As the kernel
+//! does, [`decode`] refuses a longer value before it checks anything else, and
+//! [`mode::set`](crate::mode::set) does the same for a longer list. [`encode`]
+//! writes a value for a list of any length.
 //!
-//! A filesystem can refuse a shorter list, with `ENOSPC`, which the crate
-//! cannot know. ext4 with 4 KiB blocks refuses a list of a thousand entries,
-//! which tmpfs stores.
+//! A filesystem can refuse a shorter list with `ENOSPC`, which the crate cannot
+//! know. For example, ext4 with 4 KiB blocks refuses a list of a thousand
+//! entries, and tmpfs stores it.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -45,8 +44,8 @@ use crate::acl::{Acl, Entry, Invalid, Perm, Qualifier, Tag, UNDEFINED_ID};
 /// The name of the extended attribute that holds a file's access list.
 pub const ACCESS: &str = "system.posix_acl_access";
 
-/// The name of the extended attribute that holds a directory's default list:
-/// the list a file or directory created in it starts from.
+/// The name of the extended attribute that holds a directory's default list. A
+/// file or directory created in that directory starts from this list.
 pub const DEFAULT: &str = "system.posix_acl_default";
 
 /// The only version of the form.
@@ -58,54 +57,53 @@ const HEADER: usize = 4;
 /// The length of an entry: tag, permissions and id.
 const ENTRY: usize = 8;
 
-/// The length of the longest value the kernel takes for any extended
-/// attribute, in bytes: 65,536 (`XATTR_SIZE_MAX`). [`decode`] refuses a
-/// longer value.
+/// The longest value the kernel takes for any extended attribute, in bytes:
+/// 65,536 (`XATTR_SIZE_MAX`). [`decode`] refuses a longer one.
 pub const MAX_LEN: usize = 65_536;
 
-/// The most entries a value the kernel takes holds: 8,191. A 4-byte header
-/// and 8,191 8-byte records make 65,532 bytes.
+/// The most entries that fit in a value the kernel takes: 8,191. See
+/// [Length](crate::xattr#length).
 ///
-/// [`encode`] writes a longer list's value, which the kernel refuses with
-/// `E2BIG`. [`mode::set`](crate::mode::set) refuses to set such a list.
+/// [`encode`] still writes the value of a longer list, but the kernel refuses
+/// it with `E2BIG`. [`mode::set`](crate::mode::set) refuses to set such a list.
 pub const MAX_ENTRIES: usize = (MAX_LEN - HEADER) / ENTRY;
 
-/// The list `value` holds, or `None` where it holds none.
+/// Reads the list that `value` holds, or returns `None` if it holds none.
 ///
-/// `decode` accepts a value where the kernel accepts it from a process in the
-/// initial user namespace, with one exception. The kernel stores a value
-/// naming the same user or group twice, and `decode` refuses it, as libacl's
-/// checker and [`Acl`] do. From another user namespace, the kernel also
-/// refuses a value naming an id that namespace does not map, which `decode`
-/// cannot know. It reads a value as follows:
+/// `decode` accepts what the kernel accepts from a process in the initial user
+/// namespace, with one exception. The kernel stores a value that names the same
+/// user or group twice, and `decode` refuses it, as libacl's checker and
+/// [`Acl`] do. From any other user namespace, the kernel also refuses a value
+/// with an id that the namespace does not map, which `decode` cannot know.
 ///
-/// - A value [longer than the kernel takes](crate::xattr#length), a list of
-///   more than 8,191 entries, is refused before anything else, as the kernel
-///   refuses it.
-/// - An empty value, or a header alone, is `None`: the kernel takes either as
-///   removing the list.
-/// - Named users, and named groups, may come in any order within their run,
-///   as the kernel accepts them. The list returned holds them in canonical
-///   order, so [`encode`] can write them in another order than `value` did.
+/// It reads a value as follows:
+///
+/// - A value [longer than the kernel takes](crate::xattr#length) is refused
+///   before anything else is checked. The value of any list of more than 8,191
+///   entries is this long.
+/// - An empty value, or only a header, is `None`. The kernel takes either one
+///   as removing the list.
+/// - Named users, and named groups, may come in any order among themselves, as
+///   the kernel accepts them. The returned list holds them in canonical order,
+///   so [`encode`] can write them in a different order from `value`.
 /// - The id fields of the owner, owning group, mask and other entries are
 ///   ignored, as the kernel ignores them.
 ///
 /// # Errors
 ///
-/// [`DecodeError`] naming the first rule `value` breaks, checked in this
-/// order:
+/// [`DecodeError`] gives the first rule `value` breaks, checked in this order:
 ///
 /// 1. Its length, if it is [`TooLong`].
 /// 2. Its length, if it is shorter than a header.
 /// 3. Its version.
 /// 4. Its length again, if it does not end with a whole entry.
-/// 5. Entry by entry, an [`UnknownTag`], [`StrayPerm`], [`TagOrder`] or
+/// 5. Each entry in turn: an [`UnknownTag`], [`StrayPerm`], [`TagOrder`] or
 ///    [`UnmappedId`].
-/// 6. The list's own rules, as [`Acl::new`] names them.
+/// 6. The rules for a valid list, in the order [`Acl::new`] checks them.
 ///
-/// The kernel refuses the same values, but for a user or group named twice.
-/// It answers `E2BIG` for a value too long, `EOPNOTSUPP` for a wrong version,
-/// and `EINVAL` for every other.
+/// The kernel refuses the same values, except one that names a user or group
+/// twice. It returns `E2BIG` if the value is too long, `EOPNOTSUPP` if the
+/// version is wrong, and `EINVAL` for everything else.
 ///
 /// [`TooLong`]: DecodeError::TooLong
 /// [`UnknownTag`]: DecodeError::UnknownTag
@@ -169,20 +167,19 @@ pub fn decode(value: &[u8]) -> Result<Option<Acl>, DecodeError> {
     Acl::new(entries).map(Some).map_err(DecodeError::Invalid)
 }
 
-/// The value that holds `acl`.
+/// Writes the value that holds `acl`.
 ///
 /// The entries are written in canonical order, and the owner, owning group,
-/// mask and other entries have [`UNDEFINED_ID`] as their id. The value is
-/// therefore a function of the list alone, and [`decode`] reads it back as
-/// `acl`.
+/// mask and other entries have [`UNDEFINED_ID`] as their id. The same list
+/// therefore always gives the same value. [`decode`] reads the value back as
+/// `acl`, unless the list is too long.
 ///
-/// For a list of at most [`MAX_ENTRIES`] entries, the kernel accepts the
-/// value and, where it stores it, reads it back byte for byte. A longer
-/// list's value is [longer than the kernel takes](crate::xattr#length).
-/// [`decode`] refuses it ([`DecodeError::TooLong`]), as
-/// [`mode::set`](crate::mode::set) refuses to set the list. To refuse such a
-/// list before writing its value, compare `acl.entries().len()` with
-/// [`MAX_ENTRIES`].
+/// In the initial user namespace, the kernel accepts the value of a list of at
+/// most [`MAX_ENTRIES`] entries. A filesystem can still refuse it with
+/// `ENOSPC`. A stored value reads back byte for byte. The value of a longer
+/// list is [longer than the kernel takes](crate::xattr#length), and [`decode`]
+/// refuses it ([`DecodeError::TooLong`]). To refuse such a list before writing
+/// its value, compare `acl.entries().len()` with [`MAX_ENTRIES`].
 #[must_use]
 pub fn encode(acl: &Acl) -> Vec<u8> {
     let entries = acl.entries();
@@ -197,51 +194,51 @@ pub fn encode(acl: &Acl) -> Vec<u8> {
     value
 }
 
-/// Why a value holds no list: the rule it breaks.
+/// Why a value does not hold a list: the rule it breaks.
 ///
-/// An entry is named by its position in the value, counting from 0. Its
+/// An entry is identified by its position in the value, counting from 0. Its
 /// record starts at byte `4 + 8 * entry`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum DecodeError {
-    /// The value is longer than 65,536 bytes,
-    /// [the most the kernel takes](crate::xattr#length): a list of more than
-    /// 8,191 entries. The kernel refuses it with `E2BIG`, before any other
-    /// check.
+    /// The value is longer than 65,536 bytes, [the most the kernel
+    /// takes](crate::xattr#length). The value of any list of more than 8,191
+    /// entries is this long. The kernel refuses it with `E2BIG`, before any
+    /// other check.
     TooLong {
         /// The value's length, in bytes.
         len: usize,
     },
-    /// The value is of a version other than 2. The kernel refuses it with
-    /// `EOPNOTSUPP`.
+    /// The value's version is not 2. The kernel refuses it with `EOPNOTSUPP`.
     Version {
         /// The version the value states.
         version: u32,
     },
-    /// The value ends partway through its header or an entry: its length is
-    /// not a 4-byte header and whole 8-byte entries.
+    /// The value ends partway through its header or an entry. Its length is not
+    /// that of a 4-byte header and a number of whole 8-byte entries.
     Partial {
         /// The value's length, in bytes.
         len: usize,
     },
-    /// An entry's tag is none POSIX.1e defines.
+    /// An entry's tag is not one that POSIX.1e defines.
     UnknownTag {
         /// The entry's position in the value.
         entry: usize,
         /// The tag as the value stores it.
         raw: u16,
     },
-    /// An entry's permissions hold a bit other than read, write and execute.
+    /// An entry's permissions have a bit set other than read, write and
+    /// execute.
     StrayPerm {
         /// The entry's position in the value.
         entry: usize,
         /// The permissions as the value stores them.
         bits: u16,
     },
-    /// An entry comes after one whose tag the canonical order puts later:
-    /// the owner, named users, the owning group, named groups, the mask,
-    /// other. Named users, and named groups, may come in any order among
-    /// themselves.
+    /// An entry comes after one that belongs later in the canonical order. That
+    /// order is the owner, named users, the owning group, named groups, the
+    /// mask, then other. Named users, and named groups, may come in any order
+    /// among themselves.
     TagOrder {
         /// The entry's position in the value.
         entry: usize,
@@ -253,18 +250,18 @@ pub enum DecodeError {
     /// A named entry has [`UNDEFINED_ID`] as its id, which the kernel refuses
     /// to set.
     ///
-    /// A value from any source can hold one, an archive's record among them.
-    /// The kernel gives one itself to a process in a user namespace, for a
-    /// named entry whose id that namespace does not map. It reports the id as
-    /// `UNDEFINED_ID`, not as the overflow id `stat` reports for an unmapped
-    /// owner. The list cannot be set again as read.
+    /// A value from any source can hold one, such as an archive's record. The
+    /// kernel also gives one to a process in a user namespace, for a named
+    /// entry whose id that namespace does not map. It reports that id as
+    /// `UNDEFINED_ID`, and not as the overflow id that `stat` reports for an
+    /// unmapped owner. A list read this way cannot be set again as it is.
     UnmappedId {
         /// The entry's position in the value.
         entry: usize,
         /// [`Tag::User`] or [`Tag::Group`].
         tag: Tag,
     },
-    /// The entries make no valid list: a required entry is missing, or an
+    /// The entries do not make a valid list: a required entry is missing, or an
     /// entry is repeated.
     Invalid(Invalid),
 }

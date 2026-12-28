@@ -1,23 +1,23 @@
-//! The model: an access control list, its entries, and the rules a valid one
-//! keeps.
+//! The model: an access control list, its entries, and the rules a valid list
+//! follows.
 
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
-/// The id an entry has where it names no particular user or group
+/// The id of an entry that names no particular user or group
 /// (`ACL_UNDEFINED_ID`).
 ///
 /// The binary form writes it in the id field of the owner, owning group, mask
-/// and other entries. A named entry never has it: the kernel refuses such a
-/// list. A process in a user namespace reads it as the id of a named entry
-/// whose id its namespace does not map.
+/// and other entries. The kernel refuses a list with a named entry that has it.
+/// A process in a user namespace can still read one. The kernel reports this id
+/// to it for a named entry whose id the namespace does not map.
 pub const UNDEFINED_ID: u32 = u32::MAX;
 
 /// The kind of an entry, as POSIX.1e defines them.
 ///
-/// The order of the variants is the order a list holds its entries in, which
-/// is the order `Ord` gives.
+/// The variants are in the order a list holds its entries in, so `Ord` gives
+/// that order.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Tag {
     /// The file's owner (`ACL_USER_OBJ`).
@@ -28,8 +28,8 @@ pub enum Tag {
     GroupObj,
     /// A group named by id (`ACL_GROUP`).
     Group,
-    /// The mask (`ACL_MASK`): the most a named entry or the owning group is
-    /// granted.
+    /// The mask (`ACL_MASK`): the most that a named entry or the owning group
+    /// can be granted.
     Mask,
     /// Everyone else (`ACL_OTHER`).
     Other,
@@ -49,8 +49,7 @@ impl Tag {
         }
     }
 
-    /// The tag `raw` stores, or `None` for a value POSIX.1e defines no tag
-    /// for.
+    /// The tag that `raw` stores, or `None` if POSIX.1e defines no tag for it.
     #[must_use]
     pub const fn from_raw(raw: u16) -> Option<Tag> {
         Some(match raw {
@@ -84,11 +83,11 @@ impl fmt::Display for Tag {
     }
 }
 
-/// Whom an entry is for: its tag, and the id of the user or group a named
-/// entry names.
+/// Whom an entry is for: its tag and, for a named entry, the id of the user or
+/// group it names.
 ///
-/// The order `Ord` gives is the order a list holds its entries in: by tag,
-/// and named users, and named groups, by ascending id.
+/// `Ord` gives the order a list holds its entries in: by tag, with named users,
+/// and named groups, by ascending id.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Qualifier {
     /// The file's owner.
@@ -106,9 +105,9 @@ pub enum Qualifier {
 }
 
 impl Qualifier {
-    /// The qualifier of an entry with `tag`, naming `id` where the tag names
-    /// someone. `id` is ignored for the other tags, as the kernel ignores the
-    /// id field of their entries.
+    /// The qualifier of an entry with `tag`. `id` is the user or group it names
+    /// if the tag is a named one. For the other tags `id` is ignored, as the
+    /// kernel ignores the id field of their entries.
     #[must_use]
     pub const fn new(tag: Tag, id: u32) -> Qualifier {
         match tag {
@@ -134,7 +133,7 @@ impl Qualifier {
         }
     }
 
-    /// The id of the user or group a named entry names, `None` for the
+    /// The id of the user or group a named entry names, or `None` for the
     /// others.
     #[must_use]
     pub const fn id(self) -> Option<u32> {
@@ -155,10 +154,10 @@ impl fmt::Display for Qualifier {
     }
 }
 
-/// The permissions an entry grants: any of read, write and execute.
+/// The permissions an entry grants: any combination of read, write and execute.
 ///
-/// A `Perm` holds no other bit, so a list's permissions are valid once they
-/// are `Perm`s. It displays as the text form spells it, `rw-`.
+/// A `Perm` holds no other bit, so permissions stored as `Perm`s are always
+/// valid. It displays as the text form writes it: `rw-`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Perm(u16);
 
@@ -174,8 +173,8 @@ impl Perm {
     /// Read, write and execute.
     pub const ALL: Perm = Perm(0o7);
 
-    /// The permissions `bits` holds, as the binary form stores them, or
-    /// `None` where it holds a bit other than the three.
+    /// The permissions `bits` holds, as the binary form stores them, or `None`
+    /// if it holds any bit other than the three.
     #[must_use]
     pub const fn from_bits(bits: u16) -> Option<Perm> {
         if bits & !Perm::ALL.0 == 0 {
@@ -198,13 +197,13 @@ impl Perm {
         self.0 & other.0 == other.0
     }
 
-    /// The permissions in either.
+    /// The permissions in either `self` or `other`.
     #[must_use]
     pub const fn union(self, other: Perm) -> Perm {
         Perm(self.0 | other.0)
     }
 
-    /// The permissions in both.
+    /// The permissions in both `self` and `other`.
     #[must_use]
     pub const fn intersection(self, other: Perm) -> Perm {
         Perm(self.0 & other.0)
@@ -282,7 +281,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// The entry granting `perm` to `qualifier`.
+    /// An entry that grants `perm` to `qualifier`.
     #[must_use]
     pub const fn new(qualifier: Qualifier, perm: Perm) -> Entry {
         Entry { qualifier, perm }
@@ -291,18 +290,21 @@ impl Entry {
 
 /// A POSIX.1e access control list, valid and in canonical order.
 ///
-/// A list is valid when the kernel accepts it and libacl's checker
-/// (`acl_check`) passes it. A valid list holds exactly one owner, owning
-/// group and other entry, and at most one mask. It has a mask wherever it
-/// names a user or group. It names no user or group twice, and no named
-/// entry has [`UNDEFINED_ID`] as its id.
+/// A list is valid if the kernel accepts it and libacl's checker (`acl_check`)
+/// passes it:
 ///
-/// A list holds its entries in the order the kernel requires and libacl
-/// writes. The order is the owner, named users by ascending id, the owning
-/// group, named groups by ascending id, the mask, then other.
+/// - It holds exactly one owner entry, one owning group entry and one other
+///   entry, and at most one mask.
+/// - If it names a user or group, it has a mask.
+/// - It names no user or group twice.
+/// - No named entry has [`UNDEFINED_ID`] as its id.
 ///
-/// An `Acl` cannot name the same user twice, though the kernel stores such a
-/// list: libacl's checker refuses it, and no tool writes one.
+/// A list holds its entries in canonical order, which the kernel accepts and
+/// libacl writes. That order is the owner, named users by ascending id, the
+/// owning group, named groups by ascending id, the mask, then other.
+///
+/// The kernel does store a list that names the same user twice, but an `Acl`
+/// cannot hold one. libacl's checker refuses it, and no tool writes one.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Acl {
     entries: Vec<Entry>,
@@ -313,22 +315,23 @@ pub struct Acl {
 }
 
 impl Acl {
-    /// The list of `entries`, in any order, put in canonical order.
+    /// Makes a list of `entries`, which can be in any order, and puts them in
+    /// canonical order.
     ///
-    /// A list can hold more entries than
-    /// [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES), which the kernel
-    /// refuses to set. A caller that sets the list compares its length first,
-    /// as [`xattr::encode`](crate::xattr::encode) says.
+    /// A list can hold more than
+    /// [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES) entries, but the
+    /// kernel refuses to set one that does. Compare the list's length before
+    /// setting it, as [`xattr::encode`](crate::xattr::encode) says.
     ///
     /// # Errors
     ///
-    /// [`Invalid`] naming the first rule the entries break, found in this
+    /// [`Invalid`] gives the first rule the entries break, checked in this
     /// order:
     ///
     /// - The first entry, in canonical order, that repeats another or names
     ///   the undefined id.
-    /// - The first required entry missing: the owner's, the owning group's,
-    ///   other's, then the mask a named entry requires.
+    /// - The first required entry that is missing: the owner's, the owning
+    ///   group's, other's, then the mask that a named entry requires.
     pub fn new(mut entries: Vec<Entry>) -> Result<Acl, Invalid> {
         entries.sort_unstable_by_key(|entry| entry.qualifier);
         let mut owner = None;
@@ -431,13 +434,15 @@ impl Acl {
         &self.entries
     }
 
-    /// The entries, in canonical order, to change and make a list of again.
+    /// The entries, in canonical order. Change them and pass them to
+    /// [`Acl::new`] to make another list.
     #[must_use]
     pub fn into_entries(self) -> Vec<Entry> {
         self.entries
     }
 
-    /// What the list grants `qualifier`'s entry, `None` where it has none.
+    /// What `qualifier`'s entry grants, or `None` if the list has no such
+    /// entry.
     #[must_use]
     pub fn perm(&self, qualifier: Qualifier) -> Option<Perm> {
         self.entries
@@ -459,7 +464,7 @@ impl Acl {
         self.owning_group
     }
 
-    /// The mask, where the list has one.
+    /// The mask, if the list has one.
     #[must_use]
     pub fn mask(&self) -> Option<Perm> {
         self.mask
@@ -480,18 +485,20 @@ impl Acl {
     }
 }
 
-/// Why entries make no valid list: the rule they break.
+/// Why entries do not make a valid list: the rule they break.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum Invalid {
-    /// A required entry is absent: the owner's, the owning group's or
-    /// other's, or the mask, where the list names a user or group.
+    /// A required entry is missing. The owner's, the owning group's and other's
+    /// are always required, and the mask is required if the list names a user
+    /// or group.
     Missing {
-        /// The tag of the entry that is absent.
+        /// The tag of the missing entry.
         tag: Tag,
     },
-    /// Two entries are for the same qualifier: the owner, the owning group,
-    /// the mask or other twice, or the same user or group named twice.
+    /// Two entries are for the same qualifier. Either the owner, the owning
+    /// group, the mask or other has two entries, or the same user or group is
+    /// named twice.
     Repeated {
         /// Whom both entries are for.
         qualifier: Qualifier,

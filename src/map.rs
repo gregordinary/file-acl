@@ -1,5 +1,5 @@
-//! Id mapping: a list restated with its named entries' ids read through a
-//! caller's translation, as from one user namespace to another.
+//! Id mapping: rewriting the ids in a list's named entries through a
+//! translation the caller supplies, such as from one user namespace to another.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -7,19 +7,21 @@ use core::fmt;
 use crate::{Acl, Entry, Invalid, Qualifier, Tag};
 
 impl Acl {
-    /// The list with each named user's id read through `uid` and each named
-    /// group's through `gid`, in canonical order.
+    /// Translates each named user's id with `uid` and each named group's with
+    /// `gid`, and returns the list in canonical order.
     ///
-    /// A list needs this restatement when it moves to where its ids mean
-    /// other users: across a user namespace's map, or to another system's
-    /// accounts. The kernel translates a list's ids itself when a process
-    /// reads or sets it through a user namespace. It keeps the entries in the
-    /// order they were stored, so the value it gives can name ids out of
-    /// order. [`xattr::decode`] reads that value as this method answers.
+    /// When a list moves to where its ids mean other users, its ids need
+    /// translating. That happens across a user namespace's map, or when it goes
+    /// to another system's accounts. The kernel translates a list's ids itself
+    /// when a process reads or sets it through a user namespace. It keeps the
+    /// entries in the order they were stored, so the value it gives can have
+    /// ids out of order. [`xattr::decode`] reads that value as the list this
+    /// method returns.
     ///
-    /// The translations are asked about the named entries in canonical
-    /// order, and no further once one has no answer. The owner's, owning
-    /// group's, mask's and other's entries name no id and are as they were.
+    /// The translations are called for the named entries in canonical order,
+    /// and stop at the first one that returns `None`. The owner's, owning
+    /// group's, mask's and other's entries name no id, so they stay as they
+    /// were.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, MapError, Perm, Qualifier, Tag};
@@ -50,11 +52,11 @@ impl Acl {
     ///
     /// # Errors
     ///
-    /// - [`MapError::Unmapped`] naming the first named entry, in canonical
-    ///   order, whose id a translation has no answer for.
-    /// - [`MapError::Invalid`] where the translated entries make no valid
-    ///   list: two ids translated to one, or an id translated to
-    ///   [`UNDEFINED_ID`](crate::UNDEFINED_ID).
+    /// - [`MapError::Unmapped`] gives the first named entry, in canonical
+    ///   order, whose translation returned `None`.
+    /// - [`MapError::Invalid`] if the translated entries do not make a valid
+    ///   list. Either two ids were translated to one, or an id was translated
+    ///   to [`UNDEFINED_ID`](crate::UNDEFINED_ID).
     pub fn map_ids(
         &self,
         mut uid: impl FnMut(u32) -> Option<u32>,
@@ -77,21 +79,18 @@ impl Acl {
         Ok(Acl::new(entries)?)
     }
 
-    /// The list with each named entry's id read through `uid` or `gid`, as
-    /// [`map_ids`](Self::map_ids) reads it. A named entry whose id a
-    /// translation has no answer for is left out.
+    /// Translates the list as [`map_ids`](Self::map_ids) does, but leaves out a
+    /// named entry whose translation returns `None`.
     ///
-    /// Leaving an entry out takes nothing from anyone a translation answers
-    /// for. Each keeps what the list granted them. The mask, which bounds the
-    /// owning group and every named entry, is kept too. The entry left out
-    /// granted or denied something to someone the other side has no id for.
+    /// Every other entry stays as it was, the mask included. What the left-out
+    /// entry granted or denied is lost. If it named a group, that can affect a
+    /// member who does have an id on the other side.
     ///
-    /// Where the list cannot be given at all, [`narrowed`](Self::narrowed) is
-    /// the answer. It gives a named user or group what their class is
-    /// granted, which can be more than the list granted them.
+    /// If the file cannot have a list at all, use [`narrowed`](Self::narrowed)
+    /// instead. It gives a named user or group what their class is granted,
+    /// which can be more than the list granted them.
     ///
-    /// The translations are asked about every named entry, in canonical
-    /// order.
+    /// The translations are called for every named entry, in canonical order.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -114,8 +113,9 @@ impl Acl {
     ///
     /// # Errors
     ///
-    /// [`Invalid`] where the entries translated make no valid list: two ids
-    /// were translated to one, or an id to [`UNDEFINED_ID`](crate::UNDEFINED_ID).
+    /// [`Invalid`] if the translated entries do not make a valid list. Either
+    /// two ids were translated to one, or an id was translated to
+    /// [`UNDEFINED_ID`](crate::UNDEFINED_ID).
     pub fn map_ids_partial(
         &self,
         mut uid: impl FnMut(u32) -> Option<u32>,
@@ -141,33 +141,35 @@ impl Acl {
     }
 }
 
-/// A list given without the named entries nobody answers for, by
-/// [`Acl::map_ids_partial`] and
+/// A list without the named entries whose translation or lookup gave no id,
+/// from [`Acl::map_ids_partial`] or
 /// [`Parsed::resolve_partial`](crate::text::Parsed::resolve_partial).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub struct Partial {
-    /// The list, with every entry that had an answer.
+    /// The list, with every entry that has an id, and the entries that name no
+    /// one.
     pub list: Acl,
-    /// The number of named entries that had none, and are left out.
+    /// The number of named entries left out because their translation or lookup
+    /// gave no id.
     pub left_out: usize,
 }
 
-/// Why a list's ids cannot be restated through a translation.
+/// Why a list's ids cannot be translated.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum MapError {
-    /// A translation has no answer for a named entry's id: the first such
-    /// entry, in canonical order.
+    /// The translation returned `None` for a named entry's id. This is the
+    /// first such entry, in canonical order.
     Unmapped {
         /// [`Tag::User`] or [`Tag::Group`].
         tag: Tag,
-        /// The id the translation has no answer for.
+        /// The id that has no translation.
         id: u32,
     },
-    /// The translated entries make no valid list. Either two ids were
-    /// translated to one, which the list then names twice, or an id was
-    /// translated to the undefined id.
+    /// The translated entries do not make a valid list. Either two ids were
+    /// translated to one, so the list names it twice, or an id was translated
+    /// to the undefined id.
     Invalid(Invalid),
 }
 

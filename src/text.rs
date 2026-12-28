@@ -1,17 +1,17 @@
-//! The text form: a list as libacl's `acl_from_text` reads it,
-//! `getfacl --omit-header` prints it, and tar's `SCHILY.acl.access` and
+//! The text form: a list as `getfacl --omit-header` prints it, libacl's
+//! `acl_from_text` reads it, and tar's `SCHILY.acl.access` and
 //! `SCHILY.acl.default` records hold it.
 //!
-//! A list's text is one entry per line or per comma: a tag, a qualifier and
-//! the permissions, separated by colons, as `user:1000:rw-` or `u:1000:rw`.
-//! The qualifier of a user or group entry names whom it is for, by id or by
-//! name. The owner's, owning group's, mask's and other's entries leave it
-//! empty.
+//! A list's text has one entry per line, or entries separated by commas. An
+//! entry is a tag, a qualifier and the permissions, separated by colons, such
+//! as `user:1000:rw-` or `u:1000:rw`. In a user or group entry, the qualifier
+//! says whom the entry is for, by id or by name. In the owner's, owning
+//! group's, mask's and other's entries it is empty.
 //!
-//! Reading a text takes two steps, since a name means different users to
-//! different systems. [`parse`] reads the text, names and all, and
-//! [`Parsed::resolve`] asks the caller what each name stands for. The crate
-//! reads no account database.
+//! Reading a text takes two steps, because a name can mean different users on
+//! different systems. [`parse`] reads the text, names and all.
+//! [`Parsed::resolve`] then asks the caller for the id of each name. The crate
+//! does not read any account database.
 //!
 //! ```
 //! use file_acl::text::{self, Prefer};
@@ -32,113 +32,114 @@
 //!
 //! # The grammar
 //!
-//! The text form is libacl's (`acl_from_text`), which GNU tar reads its
-//! records with. [`parse`] reads a text where libacl reads it, and reads it
-//! as libacl does, but for the differences below. The grammar they share:
+//! The text form is libacl's (`acl_from_text`), which GNU tar reads its records
+//! with. [`parse`] reads the texts libacl reads, and reads them the same way,
+//! apart from the differences listed below. The grammar they share is as
+//! follows:
 //!
 //! - Entries are separated by a comma or a line end (`\n`). Spaces, tabs and
-//!   carriage returns may come before an entry and after one, so lines may end
-//!   with `\r\n`. A comma may also follow the last entry.
+//!   carriage returns may come before and after an entry, so lines may end with
+//!   `\r\n`. A comma may also follow the last entry.
 //! - The tags are `user`, `group`, `mask` and `other`, or `u`, `g`, `m` and
 //!   `o`, in lower case. The mask's and other's entries may leave out their
-//!   empty qualifier field: `mask:rwx` is `mask::rwx`.
+//!   empty qualifier field, so `mask:rwx` is the same as `mask::rwx`.
 //! - The permissions are one to three of `r`, `w`, `x` and `-`, in any order,
-//!   with each of `r`, `w` and `x` at most once. `rw-`, `wr`, `-` and `--x`
-//!   are all read.
-//! - A qualifier of decimal digits is an id, never looked up as a name. A
-//!   qualifier libacl does not read as a number is a name. libacl 2.4 looks a
-//!   qualifier of digits past the last id (`4294967295` and more) up as a
-//!   name. [`parse`] reads `4294967295` as the undefined id, which
-//!   [`Parsed::resolve`] finds invalid, and refuses more, as below.
-//! - A name may hold any byte but a colon, a comma, a NUL, a line end and a
-//!   carriage return. It may not begin with `#`, nor with spaces or tabs and
-//!   then `#`. In a name, `\` and three octal digits stand for the byte they
-//!   give, and `\\` for one backslash. A backslash before anything else is
-//!   itself.
-//! - An escape can give any byte but a NUL. The name a lookup is given can
-//!   therefore hold a colon, a comma, a line end or a carriage return, or
-//!   begin with `#`. libacl's lookups are given the same name:
-//!   `group:co\072lon:r--` names the group `co:lon`.
-//! - `#` begins a comment, which runs to the end of the line. A comment
-//!   begins where an entry has ended: after its permissions, after the comma
-//!   that ends it, or on a line of its own. `getfacl` writes `#effective:`
-//!   after the permissions. As libacl reads comments, a comment before the
-//!   first entry is refused, and at most one comment comes between two
-//!   entries. A comment that ends its line is followed by another entry:
-//!   `u::rw- #c` ends a text, and `u::rw- #c\n` does not.
-//! - `getfacl`'s output is a list's text only with `--omit-header`, which
-//!   leaves out its `# file:` comments. For a directory with a default list,
-//!   it also needs `--access`, which leaves out the `default:` entries.
-//! - A user or group entry may hold a fourth field: the id of the user or
-//!   group its qualifier names (`user:alice:rw-:1000`). star and libarchive
-//!   write it. On an entry naming an id, it must be that id.
-//! - An empty text is no list: GNU tar writes an empty
-//!   `SCHILY.acl.default` record for a directory with no default list. A
-//!   text holding no entry but blanks or a comment is refused, as libacl
-//!   refuses it.
+//!   with each of `r`, `w` and `x` at most once. `rw-`, `wr`, `-` and `--x` are
+//!   all valid.
+//! - A qualifier of decimal digits with no leading zero is an id, and is never
+//!   looked up as a name. A qualifier that libacl does not read as a number is
+//!   a name. If the digits go past the last id (`4294967295` and more), libacl
+//!   2.4 looks them up as a name. [`parse`] reads `4294967295` as the undefined
+//!   id, which [`Parsed::resolve`] finds invalid, and refuses anything larger,
+//!   as described below.
+//! - A name may hold any byte except a colon, a comma, a NUL, a line end and a
+//!   carriage return. It may not begin with `#`, or with spaces or tabs and
+//!   then `#`. In a name, `\` and three octal digits stand for the byte with
+//!   that value, and `\\` stands for one backslash. A backslash before anything
+//!   else is just a backslash.
+//! - An escape can give any byte except a NUL. The name passed to a lookup can
+//!   therefore hold a colon, a comma, a line end or a carriage return, or begin
+//!   with `#`. libacl's lookups are given the same name: `group:co\072lon:r--`
+//!   names the group `co:lon`.
+//! - `#` begins a comment, which runs to the end of the line. A comment can
+//!   begin only after an entry has ended: after its permissions, after its
+//!   comma, or on a line of its own. `getfacl` writes `#effective:` after the
+//!   permissions. As in libacl, a comment before the first entry is refused,
+//!   and at most one comment may come between two entries. If a comment ends
+//!   its line, another entry must follow it. `u::rw- #c` can end a text, and
+//!   `u::rw- #c\n` cannot.
+//! - `getfacl`'s output is a valid text only with `--omit-header`, which leaves
+//!   out its `# file:` comments. For a directory with a default list, it also
+//!   needs `--access`, which leaves out the `default:` entries.
+//! - A user or group entry may have a fourth field: the id of the user or group
+//!   its qualifier names (`user:alice:rw-:1000`). star and libarchive write it.
+//!   If the entry already names an id, the fourth field must be the same id.
+//! - An empty text holds no list. GNU tar writes an empty `SCHILY.acl.default`
+//!   record for a directory with no default list. A text of only blanks or a
+//!   comment is refused, as libacl refuses it.
 //!
-//! Where libacl is loose, [`parse`] refuses what libacl reads:
+//! libacl accepts some loosely written texts that [`parse`] refuses:
 //!
-//! - A qualifier libacl reads as a number in a form other than decimal
-//!   digits. libacl reads it as C's `strtol` (libacl 2.3) or `strtoul`
-//!   (libacl 2.4) does: signed (`-1`, `+5`), hexadecimal (`0x10`), or octal
-//!   after a leading zero (`010` is 8). It also reads a number after leading
-//!   whitespace.
-//! - A qualifier only some builds of libacl read as a number, and the others
-//!   look up as a name. Built against glibc 2.38 or later, libacl reads binary
-//!   (`0b101` is 5). libacl 2.4 reads whitespace or a second sign after a
-//!   minus sign (`-+0` and `- 0` are 0).
-//! - A number past the range of an id, which libacl 2.3 wraps (`4294967296`
-//!   is 0) and libacl 2.4 looks up as a name.
-//! - An escape that gives a NUL, or a value past a byte (`\400`). libacl 2.3
-//!   reads either as the end of the name, and libacl 2.4 refuses `\000` and
-//!   `\400`.
-//! - Entries with no comma or line end between them (`u::rw- g::r--`, and
-//!   even `u::rw-g::r--`).
+//! - A qualifier that libacl reads as a number but that is not written as
+//!   decimal digits with no leading zero. libacl reads it as C's `strtol`
+//!   (libacl 2.3) or `strtoul` (libacl 2.4) does: signed (`-1`, `+5`),
+//!   hexadecimal (`0x10`), or octal after a leading zero (`010` is 8). It also
+//!   reads a number after leading whitespace.
+//! - A qualifier that only some builds of libacl read as a number, and others
+//!   look up as a name. If libacl is built against glibc 2.38 or later, it
+//!   reads binary (`0b101` is 5). libacl 2.4 reads whitespace or a second sign
+//!   after a minus sign (`-+0` and `- 0` are 0).
+//! - A number too large to be an id. libacl 2.3 wraps it (`4294967296` is 0),
+//!   and libacl 2.4 looks it up as a name.
+//! - An escape that gives a NUL, or a value too large for a byte (`\400`).
+//!   libacl 2.3 reads either as the end of the name, and libacl 2.4 refuses
+//!   `\000` and `\400`.
+//! - Entries with no comma or line end between them (`u::rw- g::r--`, and even
+//!   `u::rw-g::r--`).
 //! - A comma that does not follow an entry on its own line
 //!   (`u::rw-\n,\ng::r--`).
-//! - A tag not followed directly by its colon. libacl passes over blanks and
-//!   line ends after a tag (`u ::rw-`), and over comments too after a mask's
-//!   or other's tag. It reads a user or group entry's qualifier with no colon
-//!   before it (`user5:r--`, `ux:r--`). It reads a mask's or other's
+//! - A tag that is not followed directly by its colon. libacl passes over
+//!   blanks and line ends after a tag (`u ::rw-`), and over comments too after
+//!   a mask's or other's tag. It reads a user or group entry's qualifier with
+//!   no colon before it (`user5:r--`, `ux:r--`). It reads a mask's or other's
 //!   permissions with two colons, one or none, and blanks around them
 //!   (`m: :rwx`, `o r--`, even `orwx`).
-//! - A line end or a carriage return among the blanks and line ends a name
-//!   begins with. libacl reads it as part of the name: `group:\nstaff:r--`
-//!   names the group `\nstaff`, and `group: \nstaff:r--` the group
-//!   ` \nstaff`. libacl refuses one later in a name, and so does [`parse`].
-//! - A NUL byte, which ends the text for libacl.
+//! - A line end or a carriage return among the blanks and line ends at the
+//!   start of a name. libacl reads it as part of the name: `group:\nstaff:r--`
+//!   names the group `\nstaff`, and `group: \nstaff:r--` the group ` \nstaff`.
+//!   Later in a name, both libacl and [`parse`] refuse one.
+//! - A NUL byte. libacl takes it as the end of the text.
 //!
-//! And [`parse`] reads the fourth field, which libacl refuses.
+//! There is one difference the other way: [`parse`] reads the fourth field, and
+//! libacl refuses it.
 //!
-//! The tests compare [`parse`] and [`Parsed::resolve`] with libacl 2.3 or
-//! 2.4, whichever is present. They hold every text libacl was measured
-//! reading, with 2.4's reading where it differs. They also read a generated
-//! corpus with libacl beside the crate, names resolved through the same
-//! account database.
+//! The tests compare [`parse`] and [`Parsed::resolve`] with libacl 2.3 or 2.4,
+//! whichever is present. They hold every text that libacl was measured reading,
+//! with 2.4's reading wherever it differs. They also read generated texts with
+//! both libacl and the crate, and resolve the names through the same account
+//! database.
 //!
 //! # Other readers
 //!
-//! GNU tar reads its records with libacl, after dropping a fourth field. A
-//! name it cannot resolve makes it drop the whole list.
-//! [`Parsed::without_recorded_ids`] reads names as it does.
+//! GNU tar drops the fourth field from its records and reads the rest with
+//! libacl. If it cannot resolve a name, it drops the whole list.
+//! [`Parsed::without_recorded_ids`] reads names the way GNU tar does.
 //!
-//! libarchive (bsdtar) reads the text with a reader of its own. It decodes no
-//! escape, and looks a name up as the text spells it. Where the lookup has no
-//! answer, it takes the recorded id. It looks a qualifier of digits up as a
-//! name before reading it as an id. Where that lookup has no answer, it reads
-//! the digits as a decimal id, leading zeros included (`08` is 8), and not
-//! the recorded id.
+//! libarchive (bsdtar) reads the text with its own reader. It does not decode
+//! escapes, and looks a name up exactly as the text has it. If the lookup finds
+//! nothing, it takes the recorded id. It also looks up a qualifier of digits as
+//! a name first. If that finds nothing, it reads the digits as a decimal id,
+//! leading zeros included (`08` is 8), and ignores the recorded id.
 //!
 //! star reads a fourth field only in [`Spelling::STAR`]'s form: long tags, and
-//! commas with no blanks after them. It takes the name where the reader's
-//! system has it, and the id where it does not. It refuses a text holding a
-//! `#`, a comment's included.
+//! commas with no blanks after them. It takes the name if the reader's system
+//! has it, and the id if it does not. It refuses a text with a `#` anywhere in
+//! it, even in a comment.
 //!
-//! A name that needs escaping is therefore read by all three only in
-//! [`Spelling::STAR`], which records each name's id. GNU tar resolves the
+//! If a name needs escaping, [`Spelling::STAR`] is the only spelling that all
+//! three can read, because it records each name's id. GNU tar resolves the
 //! name, libarchive falls back on the id, and star does either. The tests
-//! extract text written in each spelling with GNU tar and bsdtar.
+//! extract text in each spelling with GNU tar and bsdtar.
 
 use alloc::vec::Vec;
 use core::fmt;
@@ -147,28 +148,27 @@ use crate::acl::{Acl, Entry, Invalid, LETTERS, Perm, Qualifier, Tag, UNDEFINED_I
 use crate::map::Partial;
 use crate::mode::computed_mask;
 
-/// The list `text` states, its names not yet resolved, or `None` where the
-/// text is empty.
+/// Reads the list in `text`, without resolving its names yet. Returns `None` if
+/// the text is empty.
 ///
-/// The text is read as the module's documentation describes. Its entries
-/// may come in any order. [`Parsed::resolve`] judges the list it states once
-/// its names stand for ids, so a text that parses can still state no valid
-/// list.
+/// The text is read as the module's documentation describes, and its entries
+/// may come in any order. This only reads the text. Whether the list is valid
+/// is decided by [`Parsed::resolve`], once names stand for ids.
 ///
 /// # Length
 ///
-/// A text can be of any length, and a caller reading texts from a source it
-/// does not control bounds theirs. The room a text's entries take is linear
-/// in its length. A text of the shortest entries takes the most: ten times
-/// its length on a 64-bit target, and six times on a 32-bit one. An
-/// allocator's own cost for each name adds to it. The longest list the kernel
-/// takes has [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES) entries.
+/// A text can be of any length, so a program that reads texts from a source it
+/// does not control should limit them. The memory for a text's entries is
+/// linear in its length. A text of the shortest entries takes the most: ten
+/// times its length on a 64-bit target, and six times on a 32-bit one. An
+/// allocator's own overhead for each name adds to that. The longest list the
+/// kernel takes has [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES) entries.
 ///
 /// # Errors
 ///
-/// [`ParseError`] naming the first fault in the text, and the byte offset it
-/// is found at. A text with no fault whose entries cannot be held is
-/// [`ParseError::TooLong`].
+/// [`ParseError`] gives the first fault in the text, and its byte offset unless
+/// the text holds no entry. If a text has no fault but there is no room for its
+/// entries, the error is [`ParseError::TooLong`].
 pub fn parse(text: &[u8]) -> Result<Option<Parsed>, ParseError> {
     // Each rule is libacl's as measured, or one of the differences the
     // module's documentation states. `tests/text.rs` compares them with it:
@@ -258,8 +258,8 @@ fn read_entries(
     }
 }
 
-/// A list's text, read: its entries as the text states them, before its
-/// names stand for ids.
+/// A list's text after [`parse`] has read it. Its names do not stand for ids
+/// yet.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Parsed {
     /// The entries, in the order the text gives them.
@@ -314,35 +314,35 @@ impl TextEntry<&[u8]> {
     }
 }
 
-/// Which id [`Parsed::resolve`] gives an entry that holds both a name and,
-/// in its fourth field, an id.
+/// Which id [`Parsed::resolve`] uses for an entry that has both a name and, in
+/// its fourth field, an id.
 ///
-/// Either takes the recorded id where the lookup has no answer.
-/// [`Parsed::without_recorded_ids`] is the reading that never takes it.
+/// Under both variants, a name that the lookup does not know gets its recorded
+/// id. To never use it, call [`Parsed::without_recorded_ids`] first.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Prefer {
-    /// The id the caller's lookup gives the name, and the recorded id where
-    /// the lookup has no answer, as star and libarchive read the two.
+    /// Use the id the caller's lookup returns. If it returns `None`, use the
+    /// recorded id. star and libarchive read the two this way.
     Name,
-    /// The recorded id, without asking the lookup. A name with no recorded
-    /// id is looked up all the same.
+    /// Use the recorded id, without calling the lookup. A name with no recorded
+    /// id is still looked up.
     Id,
 }
 
 impl Parsed {
-    /// The list the text states, each name read through `user` or `group`:
-    /// the id the caller's account database gives it.
+    /// Turns the text into a list, using `user` and `group` to look up the id
+    /// of each name.
     ///
-    /// The lookups are asked in the order the text gives its entries. They
-    /// stop at the first name with neither an answer nor a recorded id. A
-    /// name is passed as the text holds it, its escapes decoded. An entry
-    /// naming an id asks neither lookup. Where an entry holds both a name
-    /// and, in a fourth field, an id, `prefer` says which it is given.
+    /// The lookups are called in the order the text gives its entries.
+    /// Resolving stops at the first name that has no recorded id and whose
+    /// lookup returns `None`. A lookup is given the name with its escapes
+    /// decoded. It is not called for an entry that names an id. If an entry has
+    /// both a name and, in a fourth field, an id, `prefer` says which to use.
     ///
-    /// A text can state a list of more entries than
-    /// [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES), which the kernel
-    /// refuses to set. A caller that sets the list compares its length first,
-    /// as [`xattr::encode`](crate::xattr::encode) says.
+    /// A text can hold more than
+    /// [`xattr::MAX_ENTRIES`](crate::xattr::MAX_ENTRIES) entries, but the
+    /// kernel refuses to set a list that long. Compare the list's length before
+    /// setting it, as [`xattr::encode`](crate::xattr::encode) says.
     ///
     /// ```
     /// use file_acl::text::{self, Prefer, ResolveError};
@@ -369,10 +369,10 @@ impl Parsed {
     ///
     /// # Errors
     ///
-    /// - [`ResolveError::Unresolved`] naming the first name, in the text's
-    ///   order, that has no answer and no recorded id to fall back on.
-    /// - [`ResolveError::Invalid`] where the entries make no valid list once
-    ///   their names stand for ids, as [`Acl::new`] names it.
+    /// - [`ResolveError::Unresolved`] gives the first name, in the text's
+    ///   order, that has no recorded id and whose lookup returned `None`.
+    /// - [`ResolveError::Invalid`] if the entries do not make a valid list once
+    ///   their names stand for ids. It holds the error from [`Acl::new`].
     pub fn resolve(
         &self,
         mut user: impl FnMut(&[u8]) -> Option<u32>,
@@ -392,9 +392,10 @@ impl Parsed {
         Ok(Acl::new(entries)?)
     }
 
-    /// Whether an entry holds a name, which only a lookup can answer. A text
-    /// naming everyone by id resolves without one, though the list it states
-    /// can name users and groups, as [`Acl::names_anyone`] says.
+    /// Whether any entry has a name. A name needs a lookup, unless it has a
+    /// recorded id and you use [`Prefer::Id`]. A text that names everyone by id
+    /// resolves without one. Its list can still name users and groups, as
+    /// [`Acl::names_anyone`] says.
     ///
     /// ```
     /// use file_acl::text;
@@ -412,19 +413,19 @@ impl Parsed {
             .any(|entry| matches!(entry.who, Who::Name { .. }))
     }
 
-    /// The text's entries without the ids recorded beside their names.
+    /// Drops the ids recorded beside names, so that only the lookups say whom a
+    /// name stands for.
     ///
-    /// A recorded id is the archive's word on another system's accounts.
-    /// Under either [`Prefer`], [`resolve`](Self::resolve) gives it to a name
-    /// the lookup has no answer for. The entry can then be for an account the
-    /// reading system knows by another name.
+    /// A recorded id comes from the archive, and describes another system's
+    /// accounts. Under either [`Prefer`], [`resolve`](Self::resolve) uses it
+    /// for a name whose lookup returns `None`. The entry can then be for an
+    /// account that the reading system knows by a different name.
     ///
-    /// Without recorded ids, only the lookups say whom a name stands for, and
-    /// a name with no answer is [`ResolveError::Unresolved`]. GNU tar reads
-    /// its records so: it drops the recorded ids, and the whole list where a
-    /// name has no answer.
+    /// After this call, such a name is [`ResolveError::Unresolved`] instead.
+    /// GNU tar reads its records this way: it drops the recorded ids, and drops
+    /// the whole list if it cannot resolve a name.
     ///
-    /// An entry naming an id keeps it, since it records no other.
+    /// An entry that names an id keeps it.
     ///
     /// ```
     /// use file_acl::text::{self, Prefer, ResolveError};
@@ -452,23 +453,21 @@ impl Parsed {
         self
     }
 
-    /// The list the text states, each name read through `user` or `group` as
-    /// [`resolve`](Self::resolve) reads it. An entry whose name has no answer
-    /// and no recorded id is left out.
+    /// Resolves the text as [`resolve`](Self::resolve) does, but leaves out an
+    /// entry if its name has no recorded id and the lookup returns `None`.
     ///
-    /// Leaving an entry out takes nothing from anyone the lookups answer
-    /// for. Each keeps what the list granted them. The mask, which bounds the
-    /// owning group and every named entry, is kept too. The entry left out
-    /// granted or denied something to someone the caller's system has no
-    /// account for.
+    /// Every other entry stays as it was, the mask included. What the left-out
+    /// entry granted or denied is lost. If it named a group, that can affect a
+    /// member whose own name the lookups find.
     ///
-    /// Where the list cannot be given at all, [`narrowed`](Self::narrowed) is
-    /// the answer. It gives a named user or group what their class is
-    /// granted, which can be more than the list granted them.
+    /// If the file cannot have a list at all, use [`narrowed`](Self::narrowed)
+    /// instead. It gives a named user or group what their class is granted,
+    /// which can be more than the list granted them.
     ///
-    /// The lookups are asked about every name, in the text's order, save a
-    /// name with a recorded id under [`Prefer::Id`]. Two entries left out are
-    /// not judged for naming the same user, since neither stands for an id.
+    /// The lookups are called for every name, in the text's order, except a
+    /// name with a recorded id under [`Prefer::Id`]. Two entries that are left
+    /// out are not checked for naming the same user, since neither stands for
+    /// an id.
     ///
     /// ```
     /// use file_acl::text::{self, Prefer};
@@ -486,10 +485,11 @@ impl Parsed {
     ///
     /// # Errors
     ///
-    /// [`Invalid`] where the entries make no valid list, naming the rule they
-    /// break. The entries naming no one are judged first, as
-    /// [`narrowed`](Self::narrowed) judges them. The entries kept are then
-    /// judged as [`Acl::new`] judges them, once their names stand for ids.
+    /// [`Invalid`] if the entries do not make a valid list, with the rule they
+    /// break. The entries that name no one are checked first, as
+    /// [`narrowed`](Self::narrowed) checks them. The entries that were kept are
+    /// then checked as [`Acl::new`] checks them, once their names stand for
+    /// ids.
     pub fn resolve_partial(
         &self,
         mut user: impl FnMut(&[u8]) -> Option<u32>,
@@ -511,14 +511,13 @@ impl Parsed {
         })
     }
 
-    /// The text's entries with a computed mask, as
-    /// [`Acl::with_computed_mask`] computes it.
+    /// Computes the mask, as [`Acl::with_computed_mask`] does.
     ///
     /// The mask is the union of what the owning group's entry and every named
-    /// entry grant. It replaces any mask the text states, as `setfacl --mask`
-    /// does, and is added where the text names someone and states none.
+    /// entry grant. It replaces any mask in the text, as `setfacl --mask` does.
+    /// If the text names someone and has no mask, one is added.
     ///
-    /// It needs no names, since a mask is computed from permissions alone.
+    /// This needs no lookups, because a mask is computed only from permissions.
     ///
     /// ```
     /// use file_acl::text::{self, Prefer};
@@ -553,14 +552,14 @@ impl Parsed {
         self
     }
 
-    /// The [narrowing] of the list the text states, which needs no names. It
-    /// keeps the owner's and other's entries, and the owning group's cut back
-    /// by the mask.
+    /// The [narrowed] form of the list in the text. It keeps the owner's and
+    /// other's entries, and the owning group's cut back by the mask. It needs
+    /// no lookups.
     ///
-    /// It is the list to give a file that cannot have the list at all, as on
-    /// a filesystem that stores no lists. Where a name in the text has no
-    /// answer, [`resolve_partial`](Self::resolve_partial) keeps everyone
-    /// else's entries instead.
+    /// Use it for a file that cannot have a list at all, such as one on a
+    /// filesystem that stores no lists. If the only problem is a name that has
+    /// no id, use [`resolve_partial`](Self::resolve_partial) instead, which
+    /// keeps everyone else's entries.
     ///
     /// ```
     /// use file_acl::text;
@@ -573,17 +572,17 @@ impl Parsed {
     ///
     /// # Errors
     ///
-    /// [`Invalid`] where the entries naming no one break a rule whatever the
+    /// [`Invalid`] if the entries that name no one break a rule, whatever the
     /// named entries stand for:
     ///
     /// - The owner's, owning group's or other's entry is missing or repeated.
     /// - The mask is repeated.
-    /// - A named entry has no mask beside it.
+    /// - There is a named entry and no mask.
     ///
-    /// The named entries are not judged among themselves, since whether they
+    /// The named entries are not checked against each other, since whether they
     /// are valid depends on whom their names stand for.
     ///
-    /// [narrowing]: Acl::narrowed
+    /// [narrowed]: Acl::narrowed
     pub fn narrowed(&self) -> Result<Acl, Invalid> {
         Ok(self.objects()?.narrowed())
     }
@@ -641,12 +640,14 @@ impl TextEntry {
     }
 }
 
-/// Why a text states no list: the first fault in it, and the byte offset
-/// it is found at. Or why it cannot be held ([`TooLong`](Self::TooLong)).
+/// Why a text could not be read. Each variant is the first fault in the text,
+/// with its byte offset, except for two. [`NoEntry`](Self::NoEntry) has no
+/// offset. [`TooLong`](Self::TooLong) means that the text has no fault, but
+/// there is no room for it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum ParseError {
-    /// The text holds a NUL byte, which ends a text for libacl.
+    /// The text holds a NUL byte, which libacl takes as the end of the text.
     Nul {
         /// The offset of the NUL.
         at: usize,
@@ -656,17 +657,17 @@ pub enum ParseError {
         /// The offset of the `#`.
         at: usize,
     },
-    /// A comment that ends its line is followed by another comment, or by
-    /// blanks and line ends alone, rather than by an entry.
+    /// A comment that ends its line is followed by another comment, or only by
+    /// blanks and line ends. An entry must follow it.
     Comment {
         /// The offset of the comment's `#`.
         at: usize,
     },
-    /// The text, not empty, holds no entry: only blanks and line ends.
+    /// The text is not empty but holds no entry, only blanks and line ends.
     NoEntry,
-    /// An entry does not begin with a tag and a colon. Its tag is none of the
-    /// text form's, or is followed by anything but a colon, or the entry is
-    /// empty, as between two commas.
+    /// An entry does not begin with a tag and a colon. The tag is not one of
+    /// the text form's, or something other than a colon follows it. Or the
+    /// entry is empty, as between two commas.
     Tag {
         /// The offset the entry begins at.
         at: usize,
@@ -682,23 +683,24 @@ pub enum ParseError {
         /// The offset of the `#`.
         at: usize,
     },
-    /// A name holds a line end or a carriage return, which a text spells
+    /// A name holds a line end or a carriage return. A text has to write these
     /// as `\012` and `\015`.
     LineEnd {
         /// The offset of the line end or carriage return.
         at: usize,
     },
-    /// An escape in a qualifier gives a NUL, or a value past a byte.
+    /// An escape in a qualifier gives a NUL, or a value too large for a byte.
     Escape {
         /// The offset of the escape's backslash.
         at: usize,
     },
-    /// A qualifier libacl reads as a number, written otherwise than as
-    /// decimal digits with no leading zero, or past the range of an id. A
-    /// binary number (`0b1`) is one too, though only libacl built against
-    /// glibc 2.38 or later reads it as a number. So is a number after a minus
-    /// sign and whitespace or a second sign (`-+1`), though only libacl 2.4
-    /// reads it as a number.
+    /// A qualifier that libacl reads as a number is too large to be an id. Or
+    /// it is not written as decimal digits with no leading zero.
+    ///
+    /// This includes two forms that only some builds of libacl read as a
+    /// number. One is a binary number (`0b1`), read only by libacl built
+    /// against glibc 2.38 or later. The other is a number after a minus sign
+    /// and whitespace or a second sign (`-+1`), read only by libacl 2.4.
     Number {
         /// The offset of the qualifier.
         at: usize,
@@ -709,32 +711,33 @@ pub enum ParseError {
         /// The offset of the permission field.
         at: usize,
     },
-    /// The fourth field is not a decimal id short of [`UNDEFINED_ID`], or is
-    /// on an entry that names no one.
+    /// The fourth field is not a decimal id below [`UNDEFINED_ID`], or is on an
+    /// entry that names no one.
     ///
     /// A mask's or other's entry may leave out its empty qualifier field, so
     /// the field after its tag's colon is its permissions. `mask:x:rwx` is
     /// therefore read as the permissions `x` and a fourth field `rwx`, and
-    /// refused here.
+    /// refused.
     Id {
         /// The offset of the field.
         at: usize,
     },
-    /// The fourth field states an id other than the one its entry's
-    /// qualifier names.
+    /// The fourth field holds a different id from the one the entry's qualifier
+    /// names.
     IdMismatch {
         /// The offset of the field.
         at: usize,
     },
-    /// An entry is followed by something other than blanks and then a
-    /// comma, a line end, a comment or the end of the text.
+    /// An entry is not followed by a separator. After any blanks, there must be
+    /// a comma, a line end, a comment or the end of the text.
     Separator {
         /// The offset of what follows.
         at: usize,
     },
-    /// The text's entries, or a name in it, take more room than a list can
+    /// The text's entries, or a name in it, need more memory than a list can
     /// have or than the allocator gives. The text is hundreds of megabytes
-    /// long, or memory has run out. [`parse`] says what a text's entries take.
+    /// long, or memory has run out. [`parse`] says how much memory a text's
+    /// entries take.
     TooLong {
         /// The text's length, in bytes.
         len: usize,
@@ -805,19 +808,19 @@ impl fmt::Display for ParseError {
 
 impl core::error::Error for ParseError {}
 
-/// Why a parsed text gives no list.
+/// Why a parsed text could not be made into a list.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum ResolveError {
-    /// A name has no answer from the caller's lookup, and no recorded id to
-    /// fall back on.
+    /// A name has no recorded id, and the caller's lookup returned `None` for
+    /// it.
     Unresolved {
         /// [`Tag::User`] or [`Tag::Group`].
         tag: Tag,
         /// The name, its escapes decoded.
         name: Vec<u8>,
     },
-    /// The entries make no valid list once their names stand for ids.
+    /// The entries do not make a valid list once their names stand for ids.
     Invalid(Invalid),
 }
 
@@ -848,7 +851,7 @@ impl fmt::Display for ResolveError {
 
 impl core::error::Error for ResolveError {}
 
-/// How [`write()`] and [`write_named`] spell a list.
+/// How [`write()`] and [`write_named`] write a list.
 ///
 /// ```
 /// use file_acl::text::{self, Names, Separator, Spelling, Tags};
@@ -862,39 +865,40 @@ impl core::error::Error for ResolveError {}
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub struct Spelling {
-    /// The tags' spelling.
+    /// How each tag is written.
     pub tags: Tags,
     /// What separates the entries.
     pub separator: Separator,
-    /// What an entry written by name holds.
+    /// What an entry written by name holds: just the name, or the name and its
+    /// id.
     pub names: Names,
 }
 
 impl Spelling {
-    /// GNU tar's spelling of its `SCHILY.acl.*` records, and `getfacl`'s:
-    /// long tags, one entry per line, each line ended, and a name alone.
+    /// The spelling of GNU tar's `SCHILY.acl.*` records, and of `getfacl`'s
+    /// output. It has long tags, one entry per line, a line end after each, and
+    /// names without ids.
     pub const GNU_TAR: Spelling = Spelling::new(Tags::Long, Separator::Newline, Names::Alone);
 
-    /// star's spelling of its `SCHILY.acl.*` records, which libarchive
-    /// (bsdtar) writes too: long tags, a comma between entries, and each name
-    /// followed by its id. Names are escaped as in
-    /// [`GNU_TAR`](Self::GNU_TAR).
+    /// The spelling of star's `SCHILY.acl.*` records, which libarchive (bsdtar)
+    /// writes too. It has long tags, a comma between entries, and each name
+    /// followed by its id. Names are escaped as in [`GNU_TAR`](Self::GNU_TAR).
     ///
-    /// Text in this spelling is read as the list by three readers:
+    /// Three readers read text in this spelling as the same list:
     ///
-    /// - star takes the name where the reader's system has it, and the id
-    ///   where it does not.
+    /// - star takes the name if the reader's system has it, and the id if it
+    ///   does not.
     /// - GNU tar drops the id and resolves the name.
-    /// - libarchive resolves the name, and falls back on the id where a name
-    ///   has no answer or needs escaping.
+    /// - libarchive resolves the name, and falls back on the id if the lookup
+    ///   finds nothing or the name needs escaping.
     ///
-    /// libacl refuses it, since it reads no fourth field.
+    /// libacl refuses it, because it does not read a fourth field.
     ///
-    /// It differs from what star and libarchive write themselves where that
-    /// would not be read so. star records no id after a name it escapes, and
-    /// writes `#`, DEL and other control bytes as they are. libarchive
-    /// escapes no name. Both write a name of digits as it is, which readers
-    /// take as an id, where this spelling writes the id.
+    /// Some of what star and libarchive write themselves would not be read that
+    /// way, so this spelling differs from it. star records no id after a name
+    /// it escapes, and writes `#`, DEL and other control bytes as they are.
+    /// libarchive does not escape names. Both write a name of digits as it is,
+    /// which readers take as an id, so this spelling writes the id instead.
     ///
     /// ```
     /// use file_acl::text::{self, Prefer, Spelling};
@@ -921,7 +925,7 @@ impl Spelling {
     /// ```
     pub const STAR: Spelling = Spelling::new(Tags::Long, Separator::Comma, Names::WithIds);
 
-    /// The spelling with these tags, separator and named entries.
+    /// A spelling with these tags, separator and names.
     #[must_use]
     pub const fn new(tags: Tags, separator: Separator, names: Names) -> Spelling {
         Spelling {
@@ -932,7 +936,7 @@ impl Spelling {
     }
 }
 
-/// How a tag is spelled.
+/// How a tag is written.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tags {
     /// `user`, `group`, `mask`, `other`.
@@ -944,74 +948,75 @@ pub enum Tags {
 /// What separates a list's entries.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Separator {
-    /// One entry per line, each line ended with `\n`, the last included.
+    /// One entry per line, with `\n` after every line, including the last.
     Newline,
     /// A comma between entries, and none after the last.
     Comma,
 }
 
-/// What an entry for a user or group written by name holds. An entry written
-/// by id holds the id alone either way.
+/// What a user or group entry written by name holds. An entry written by id
+/// holds only the id, whichever this is.
 ///
 /// star reads the recorded ids only in [`Spelling::STAR`]'s form: long tags,
 /// and commas between entries.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Names {
-    /// The name alone: `user:alice:rw-`.
+    /// Just the name: `user:alice:rw-`.
     Alone,
     /// The name, and its id as a fourth field after the permissions:
     /// `user:alice:rw-:1000`.
     WithIds,
 }
 
-/// The text of `acl` in `spelling`, every user and group named by id.
+/// Writes `acl` as text in `spelling`, with every user and group named by id.
 ///
 /// [`parse`] reads it back as `acl`, and so does libacl.
 ///
 /// # Panics
 ///
-/// As [`write_named`] does, for a list of more than a hundred million entries
-/// on a 32-bit target.
+/// For a list of more than a hundred million entries on a 32-bit target, as
+/// [`write_named`] describes.
 #[must_use]
 pub fn write(acl: &Acl, spelling: Spelling) -> Vec<u8> {
     write_named(acl, spelling, |_| None::<&[u8]>, |_| None::<&[u8]>)
 }
 
-/// The text of `acl` in `spelling`, each user and group named by the name
-/// `user` or `group` gives its id. Where the lookup has no answer, the entry
-/// is written by id.
+/// Writes `acl` as text in `spelling`, using `user` and `group` to look up a
+/// name for each id. If a lookup returns `None`, the entry is written by id.
 ///
-/// GNU tar names users and groups the same way, by name where the writing
-/// system has one. A name is written with each control byte, space, comma,
-/// colon and `#` escaped as `\` and three octal digits. A backslash is
-/// written as `\\`. The escapes keep the text's entries apart.
+/// GNU tar does the same: it writes a name if the system has one. This function
+/// escapes each control byte, space, comma, colon and `#` in a name as `\` and
+/// three octal digits. A backslash is written as `\\`. The escapes keep the
+/// text's entries apart.
 ///
-/// libacl escapes the same bytes but `#`, DEL and the control bytes other
-/// than tab, line end and carriage return. GNU tar drops what follows a `#`
-/// in its own records, so a name holding one is cut short there, and not in
-/// this text.
+/// libacl escapes the same bytes, except `#`, DEL and the control bytes other
+/// than tab, line end and carriage return. GNU tar drops everything after a `#`
+/// in its own records, so it cuts short a name that has one. This text keeps
+/// the whole name.
 ///
-/// Where `spelling` writes [`Names::WithIds`], each entry written by name is
+/// If `spelling` uses [`Names::WithIds`], each entry written by name is
 /// followed by its id.
 ///
-/// The id is written in place of a name the text could not say, or that a
-/// reader could take for another id. Such a name is empty, holds a NUL, or is
-/// one libacl would read as a number (`4242`, `0x10`, `0b1`, `-+1`). It is
-/// also a name of digits alone (`08`), which libarchive reads as a decimal id
-/// where its system lacks the name. The lookups are asked about the named
-/// entries in canonical order.
+/// The id is written instead of the name if the text could not hold the name,
+/// or a reader could take it for another id. That applies to these names:
 ///
-/// [`parse`] and [`Parsed::resolve`], with lookups that give each name its
-/// id, read the text back as `acl`. libacl reads it back as `acl` too, given
-/// the same account database, where `spelling` writes [`Names::Alone`]. It
-/// refuses a fourth field.
+/// - An empty name, or one with a NUL in it.
+/// - A name libacl would read as a number (`4242`, `0x10`, `0b1`, `-+1`).
+/// - A name of only digits (`08`), which libarchive reads as a decimal id if
+///   its system does not have the name.
+///
+/// The lookups are called for the named entries in canonical order.
+///
+/// With lookups that give each name its id, [`parse`] and [`Parsed::resolve`]
+/// read the text back as `acl`. Given the same account database, so does
+/// libacl, if `spelling` uses [`Names::Alone`]. It refuses a fourth field.
 ///
 /// # Panics
 ///
-/// Where the text takes more room than a `Vec` can have, `isize::MAX` bytes.
-/// Names longer than their ids can double the room the text needs. Only a
-/// 32-bit target can run out of it. It takes a list of tens of millions of
-/// entries, or names of hundreds of megabytes together.
+/// If the text needs more room than a `Vec` can have, `isize::MAX` bytes. Names
+/// longer than their ids can double the room it needs. Only a 32-bit target can
+/// run out, and only for a list of tens of millions of entries, or names that
+/// total hundreds of megabytes.
 #[must_use]
 pub fn write_named<U: AsRef<[u8]>, G: AsRef<[u8]>>(
     acl: &Acl,

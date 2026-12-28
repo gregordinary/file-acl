@@ -1,18 +1,18 @@
 //! The rules that tie a list to a file's mode, as the kernel keeps them.
 //!
-//! A file's access list and its mode are two views of one set of
-//! permissions, and the kernel keeps them in step. Setting an access list sets
-//! the mode's permission bits from it, and `chmod` sets the list's entries
-//! from the mode. An access list that says no more than a mode does, the
-//! [minimal] one, is not stored at all.
+//! A file's access list and its mode are two views of one set of permissions,
+//! and the kernel keeps them in step. Setting an access list sets the mode's
+//! permission bits from it, and `chmod` sets the list's entries from the mode.
+//! If an access list says no more than a mode does, it is [minimal], and the
+//! kernel does not store it at all.
 //!
-//! [`set`] applies these rules for a caller with no kernel to ask, such as a
-//! program writing a filesystem image. The program then writes what the
-//! kernel would have left. The methods on [`Acl`] this module adds are the
-//! parts it is made of.
+//! [`set`] applies these rules in a program with no kernel to ask, such as one
+//! that writes a filesystem image. The program can then write what the kernel
+//! would have left. This module also adds methods to [`Acl`] that apply one
+//! rule at a time, such as [`Acl::mode_bits`] and [`Acl::with_mode`].
 //!
-//! A file's default list, which a directory's new entries inherit, has no
-//! bearing on its mode.
+//! A directory's default list, which new entries in it inherit, has no effect
+//! on the directory's own mode.
 //!
 //! [minimal]: Acl::is_minimal
 
@@ -59,13 +59,13 @@ fn bits_of(perm: Perm, class: Class) -> u32 {
 }
 
 impl Acl {
-    /// The permission bits of the mode a file with this access list shows.
+    /// The permission bits that a file with this access list shows in its mode.
     ///
     /// The owner's bits come from the owner entry, and other's from the other
-    /// entry. The group's come from the mask, or from the owning group's entry
-    /// where the list has no mask. The kernel sets a file's permission bits to
-    /// these when the list is set as its access list. `stat` reports them
-    /// while the list stands.
+    /// entry. The group's bits come from the mask, or from the owning group's
+    /// entry if the list has no mask. When the list is set as a file's access
+    /// list, the kernel sets the file's permission bits to these. `stat`
+    /// reports them for as long as the file has the list.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -89,19 +89,19 @@ impl Acl {
     }
 
     /// Whether the list says no more than a mode does. A minimal list holds
-    /// the owner's, the owning group's and other's entries, with no mask and
-    /// no named entry.
+    /// only the owner's, the owning group's and other's entries, with no mask
+    /// and no named entry.
     ///
-    /// Set as an access list, a minimal list is not stored: the kernel sets
-    /// the mode from it and removes any list the file had. A list with a
-    /// mask is not minimal, even naming no one, and is stored.
+    /// The kernel does not store a minimal list set as an access list. It sets
+    /// the mode from the list and removes any list the file had. A list with a
+    /// mask is not minimal and is stored, even if it names no one.
     #[must_use]
     pub fn is_minimal(&self) -> bool {
         self.mask().is_none() && !self.names_anyone()
     }
 
-    /// The minimal list `mode`'s permission bits are, the list a file
-    /// without an access list is read as. Bits of `mode` above the
+    /// The minimal list with the same permissions as `mode`. A file without an
+    /// access list is read as having this one. Bits of `mode` above the
     /// permission bits are ignored.
     ///
     /// ```
@@ -121,15 +121,14 @@ impl Acl {
         )
     }
 
-    /// The access list after `chmod` sets a file's mode to `mode`.
+    /// The access list after `chmod` changes the file's mode to `mode`.
     ///
-    /// The owner's, the mask's and other's entries grant what `mode`'s
-    /// permission bits grant each class. The named entries and the owning
-    /// group's are as they were. In a list with no mask, the owning group's
-    /// entry takes the group bits. Bits of `mode` above the permission bits
-    /// are ignored.
+    /// The owner's, the mask's and other's entries take the permissions `mode`
+    /// gives each class. The named entries and the owning group's stay as they
+    /// were. If the list has no mask, the owning group's entry takes the group
+    /// bits instead. Bits of `mode` above the permission bits are ignored.
     ///
-    /// `chmod` leaves a directory's default list as it is.
+    /// `chmod` does not change a directory's default list.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -163,24 +162,25 @@ impl Acl {
         )
     }
 
-    /// The minimal list granting the owner, and anyone this list does not
-    /// name, what this list grants them. It keeps the owner's and other's
-    /// entries as they are, and the owning group's cut back by the mask.
+    /// The minimal list that grants the same as this one to the owner and to
+    /// anyone this list does not name. It keeps the owner's and other's entries
+    /// as they are, and the owning group's cut back by the mask.
     ///
-    /// It is for a file that cannot have the list, as on a filesystem that
-    /// stores no lists. The list's mode bits alone would not do. Where the
-    /// list has a mask, the group bits are the mask's. A list granting the
+    /// Use it for a file that cannot have the list, such as one on a filesystem
+    /// that stores no lists. The list's mode bits are not enough for this. If
+    /// the list has a mask, the group bits are the mask's. A list granting the
     /// owning group `---` beside a mask of `rw-` would then give that group
     /// `rw-`.
-    /// Where an id or a name the list holds has no answer,
-    /// [`Acl::map_ids_partial`] and
-    /// [`Parsed::resolve_partial`](crate::text::Parsed::resolve_partial) keep
-    /// everyone else's entries instead.
     ///
-    /// Under the narrowing, a named user, or a member of a named group, gets
-    /// their class's permissions: the owning group's, or other's. Their
-    /// class's permissions can be less than the list granted them, or more. A
-    /// list can deny one user what everyone else has, and a mode cannot.
+    /// In the narrowed list, a named user, or a member of a named group, gets
+    /// their class's permissions: the owning group's, or other's. That can be
+    /// less than the list granted them, or more. A list can deny one user what
+    /// everyone else has, and a mode cannot.
+    ///
+    /// If the only problem is an id or a name that has no match, use
+    /// [`Acl::map_ids_partial`] or
+    /// [`Parsed::resolve_partial`](crate::text::Parsed::resolve_partial)
+    /// instead. They keep everyone else's entries.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -205,16 +205,18 @@ impl Acl {
         )
     }
 
-    /// The list of `entries`, in any order, with a computed mask: the union
-    /// of what the owning group's entry and every named entry grant.
+    /// Makes a list of `entries`, which can be in any order, and computes its
+    /// mask. The mask is the union of what the owning group's entry and every
+    /// named entry grant.
     ///
-    /// The computed mask replaces any mask the entries hold, as
-    /// `setfacl --mask` does. Without `--mask`, `setfacl` keeps a mask it is
-    /// given and computes one only where it is given none. The mask is added
-    /// where the entries name a user or group and hold none. Entries naming no
-    /// one and holding no mask get none, as `setfacl` leaves them. libacl's
-    /// `acl_calc_mask` adds one to them too, so the kernel stores a list it
-    /// would otherwise not.
+    /// The computed mask replaces any mask in the entries, as `setfacl --mask`
+    /// does. Without `--mask`, `setfacl` keeps a mask it is given and computes
+    /// one only if it is given none.
+    ///
+    /// If the entries name a user or group and have no mask, one is added. If
+    /// they name no one and have no mask, they get none, as with `setfacl`.
+    /// libacl's `acl_calc_mask` adds a mask there too, so the kernel stores a
+    /// list it would otherwise not.
     ///
     /// ```
     /// use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -232,9 +234,9 @@ impl Acl {
     ///
     /// # Errors
     ///
-    /// [`Invalid`] where the entries make no valid list once the mask is
-    /// computed, as [`Acl::new`] names it. The rule broken is a required entry
-    /// missing, or an entry repeated (the mask among them) or naming the
+    /// [`Invalid`] if the entries do not make a valid list once the mask is
+    /// computed. It gives the same rule as [`Acl::new`]: a required entry is
+    /// missing, or an entry is repeated (the mask included) or names the
     /// undefined id.
     pub fn with_computed_mask(mut entries: Vec<Entry>) -> Result<Acl, Invalid> {
         let (mask, named) = computed_mask(
@@ -279,38 +281,37 @@ pub(crate) fn computed_mask(entries: impl IntoIterator<Item = (Tag, Perm)>) -> (
     (mask, named)
 }
 
-/// What a list is set on, as far as the kernel's rules for lists tell kinds
-/// of file apart.
+/// The kind of file a list is set on, as far as the kernel's rules for lists
+/// tell kinds apart.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum FileKind {
     /// A directory, which can have an access list and a default list.
     Directory,
     /// A symbolic link, which can have neither.
     SymbolicLink,
-    /// Any other kind of file, which can have an access list but no default
-    /// list. Regular files, FIFOs, sockets and character devices are among
-    /// them.
+    /// Any other kind of file, such as a regular file, a FIFO, a socket or a
+    /// character device. It can have an access list but no default list.
     Other,
 }
 
-/// Which of a file's two lists is set.
+/// Which of a file's two lists to set.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ListKind {
-    /// The access list, which governs access to the file itself and is
-    /// tied to its mode (`system.posix_acl_access`).
+    /// The access list, which controls access to the file itself and is tied to
+    /// its mode (`system.posix_acl_access`).
     Access,
     /// The default list, which a directory's new entries inherit
     /// (`system.posix_acl_default`).
     Default,
 }
 
-/// What setting a list leaves: the file's mode, and the list it has.
+/// The result of setting a list: the file's mode, and the list it has.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Set {
     /// The file's mode.
     pub mode: u32,
-    /// The list the file has, `None` where it has none. The caller stores
-    /// it, and removes any the file had where this is `None`.
+    /// The list the file has, or `None` if it has none. The caller stores the
+    /// list, or removes any the file had if this is `None`.
     pub list: Option<Acl>,
 }
 
@@ -318,14 +319,14 @@ pub struct Set {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum SetError {
-    /// A list of more than 8,191 entries, whose value is
-    /// [longer than the kernel takes](crate::xattr#length). The kernel
-    /// answers `E2BIG`, on any file, before any other refusal.
+    /// The list has more than 8,191 entries, so its value is [longer than the
+    /// kernel takes](crate::xattr#length). The kernel returns `E2BIG` for it on
+    /// any file, before it checks anything else.
     TooLong,
-    /// A default list on a file that is not a directory. The kernel answers
-    /// `EACCES`.
+    /// A default list was set on a file that is not a directory. The kernel
+    /// returns `EACCES`.
     NotADirectory,
-    /// A list on a symbolic link. The kernel answers `EOPNOTSUPP`.
+    /// A list was set on a symbolic link. The kernel returns `EOPNOTSUPP`.
     SymbolicLink,
 }
 
@@ -347,24 +348,32 @@ impl fmt::Display for SetError {
 
 impl core::error::Error for SetError {}
 
-/// What setting `list` as `kind` of list on a file of `file_kind` with mode
-/// `mode` leaves, as the kernel does it. `None` sets no list, as an empty
-/// attribute value or `removexattr` does. Each case leaves the file as
-/// follows:
+/// Works out what the kernel would leave after setting `list` on a file of
+/// `file_kind` whose mode is `mode`. `kind` says whether it is the access list
+/// or the default list. A `list` of `None` sets no list, as an empty attribute
+/// value or `removexattr` does. The result depends on the list:
 ///
-/// - An access list sets the mode's permission bits to its [`mode_bits`],
-///   and is stored unless it is [minimal]. A minimal list leaves the file
-///   with no access list, removing any it had.
-/// - A default list is stored, minimal or not, and leaves the mode as it was.
-/// - No list leaves the file with none, and the mode as it was. Where a list
-///   stood, the mode's group bits are still its mask's.
+/// - An access list sets the mode's permission bits to its [`mode_bits`], and
+///   is stored unless it is [minimal]. After a minimal list, the file has no
+///   access list, even if it had one before.
+/// - A default list is stored whether or not it is minimal, and does not change
+///   the mode.
+/// - Setting no list leaves the file without one, and does not change the mode.
+///   If the file had an access list, the mode's group bits are still that
+///   list's mask.
 ///
-/// The bits of `mode` above the permission bits, set-user-ID, set-group-ID,
-/// sticky and any file type bits, are kept. The kernel keeps set-group-ID
-/// where the process setting the list is in the file's owning group or has
-/// `CAP_FSETID`. Otherwise it clears it, as `chmod` does. A caller setting
-/// lists for a process outside the owning group and without `CAP_FSETID`
-/// clears set-group-ID itself.
+/// The bits of `mode` above the permission bits are kept: set-user-ID,
+/// set-group-ID, sticky and any file type bits. The kernel differs in one case.
+/// When a process sets an access list, the kernel clears set-group-ID, as
+/// `chmod` does, unless one of these is true:
+///
+/// - The process is in the file's owning group.
+/// - The process has `CAP_FSETID`.
+///
+/// If your program sets an access list for a process that meets neither
+/// condition, clear set-group-ID yourself. Setting a default list never clears
+/// it. Some filesystems, such as tmpfs, also clear it when an access list is
+/// removed.
 ///
 /// ```
 /// use file_acl::mode::{self, FileKind, ListKind};
@@ -390,19 +399,18 @@ impl core::error::Error for SetError {}
 ///
 /// # Errors
 ///
-/// - [`SetError::TooLong`] for a list of more than 8,191 entries, on any
+/// - [`SetError::TooLong`] if the list has more than 8,191 entries, on any
 ///   file.
-/// - [`SetError::NotADirectory`] for a default list on a file that is not a
-///   directory.
-/// - [`SetError::SymbolicLink`] for any list on a symbolic link.
+/// - [`SetError::NotADirectory`] if a default list is set on a file that is not
+///   a directory.
+/// - [`SetError::SymbolicLink`] if any list is set on a symbolic link.
 ///
-/// The first is checked before the others. Setting no list fails on none of
-/// these. The kernel refuses even an empty value on a symbolic link, which
-/// leaves the link with no list, as `Ok` says.
+/// The length is checked first. Setting no list never fails. The kernel refuses
+/// even an empty value on a symbolic link, but the link has no list either way,
+/// which is what `Ok` says.
 ///
-/// A filesystem can also refuse a shorter list with `ENOSPC`, as
-/// [the binary form](crate::xattr#length) describes, which `set` cannot
-/// know.
+/// A filesystem can also refuse a shorter list with `ENOSPC`, which `set`
+/// cannot know. See [the binary form](crate::xattr#length).
 ///
 /// [`mode_bits`]: Acl::mode_bits
 /// [minimal]: Acl::is_minimal

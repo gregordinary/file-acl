@@ -1,23 +1,27 @@
 //! POSIX.1e access control lists as data, in safe Rust.
 //!
 //! file-acl holds the model of a POSIX access control list: its entries, the
-//! rules a valid list keeps, and the canonical order of its entries. It reads
-//! and writes a list's binary form, the value Linux's extended attributes
-//! hold. It also reads and writes its text form, which tar's `SCHILY.acl.*`
-//! records hold and `getfacl --omit-header` prints. It keeps a list and a
-//! file's mode in step as the kernel does, and restates a list's ids through
-//! a translation ([`Acl::map_ids`]).
+//! rules a valid list follows, and the order its entries go in. It does four
+//! things with one:
 //!
-//! It does no I/O: reading and writing extended attributes, and looking up
-//! user and group names, are the caller's. It contains no `unsafe` code and
-//! has no dependencies. It needs nothing from its platform but an allocator
-//! and pointers of 32 bits or more. It is in early development. Its API is not
-//! yet stable.
+//! - Reads and writes the binary form, the value that Linux's extended
+//!   attributes hold ([`xattr`]).
+//! - Reads and writes the text form, which `getfacl --omit-header` prints and
+//!   tar's `SCHILY.acl.*` records hold ([`text`]).
+//! - Keeps a list and a file's mode in step, as the kernel does ([`mode`]).
+//! - Translates the ids in a list, such as through a user namespace's map
+//!   ([`Acl::map_ids`]).
 //!
-//! An [`Acl`] is a list of [`Entry`]s, each granting a [`Perm`] to the user or
-//! group its [`Qualifier`] names. An `Acl` is always valid, as the kernel and
-//! libacl judge a list. It is always in the order they hold its entries in,
-//! so two lists holding the same entries, in any order, are equal:
+//! It does no I/O. The caller reads and writes the extended attributes, and
+//! looks up user and group names. The crate contains no `unsafe` code and has
+//! no dependencies. It is `no_std`, and needs only an allocator and pointers of
+//! 32 bits or more. It is in early development, and its API is not yet stable.
+//!
+//! An [`Acl`] is a list of [`Entry`]s. Each one grants a [`Perm`] to the user
+//! or group that its [`Qualifier`] names. An `Acl` is always valid by the rules
+//! of the kernel and libacl, and its entries are always in canonical order. Two
+//! lists with the same entries are therefore equal, whatever order the entries
+//! were given in:
 //!
 //! ```
 //! use file_acl::{Acl, Entry, Perm, Qualifier};
@@ -35,9 +39,10 @@
 //! ```
 //!
 //! [`xattr`] reads and writes the value of the `system.posix_acl_access` and
-//! `system.posix_acl_default` extended attributes. It accepts a value where
-//! the kernel accepts one in the initial user namespace, but for one naming a
-//! user or group twice. It names the rule a refused value breaks:
+//! `system.posix_acl_default` extended attributes. It accepts what the kernel
+//! accepts in the initial user namespace, except a value that names the same
+//! user or group twice. If it refuses a value, the error says which rule the
+//! value breaks:
 //!
 //! ```
 //! use file_acl::xattr::{self, DecodeError};
@@ -61,11 +66,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! [`text`] reads the text form as libacl reads it, but for the differences
-//! the module lists. It writes the form as GNU tar writes it in its
-//! `SCHILY.acl.access` and `SCHILY.acl.default` records. A text names users
-//! and groups by id or by name, and the caller says what each name stands
-//! for:
+//! [`text`] reads the text form as libacl does, apart from the differences the
+//! module lists. It writes the form as GNU tar does in its `SCHILY.acl.access`
+//! and `SCHILY.acl.default` records. A text names users and groups by id or by
+//! name, and the caller says what each name stands for:
 //!
 //! ```
 //! use file_acl::text::{self, Prefer, Spelling};
@@ -83,10 +87,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! [`mode`] keeps a list and a file's mode in step as the kernel does. It
-//! says what setting a list does to the mode, and whether the list is stored
-//! at all. It says what `chmod` does to a list, and gives the list to set in
-//! place of one a file cannot have:
+//! [`mode`] keeps a list and a file's mode in step as the kernel does. It works
+//! out what setting a list does to the mode, whether the list is stored at all,
+//! and what `chmod` does to a list. If a file cannot have a list, it gives the
+//! one to set instead:
 //!
 //! ```
 //! use file_acl::mode::{self, FileKind, ListKind};
